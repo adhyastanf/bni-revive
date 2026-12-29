@@ -1,0 +1,72 @@
+spring:
+  application:
+    name: mini-project
+
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
+    username: ${SPRING_DATASOURCE_USERNAME:BNI_REVIVE}
+    password: ${SPRING_DATASOURCE_PASSWORD:adhyastanf}
+    driver-class-name: oracle.jdbc.OracleDriver
+
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.OracleDialect
+        default_schema: BNI_REVIVE
+        format_sql: false
+        jdbc:
+          time_zone: Asia/Jakarta
+
+  jackson:
+    time-zone: Asia/Jakarta
+    datatype:
+      datetime:
+        write-dates-as-timestamps: false
+
+# ── Actuator (BR-09 / B3.8 / CP5-CP6) ─────────────────────────
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+      base-path: /actuator
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true          # readiness/liveness
+  health:
+    defaults:
+      enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+
+# ── Job config (BR-03 / B3.4) ─────────────────────────────────
+app:
+  token:
+    secret: ${APP_TOKEN_SECRET:dtf1K02xlIha0eaoao2+6AKULA7Ct8lxQcpGfiAy4ms=}
+    expiration-seconds: ${APP_TOKEN_EXPIRATION_SECONDS:3600}
+    refresh-expiration-seconds: ${APP_TOKEN_REFRESH_EXPIRATION_SECONDS:2592000}
+  job:
+    schedule:
+      cron: "0 0 0 * * *"
+#      cron: "0 * * * * *"
+      timezone: Asia/Jakarta
+
+# ── Logging (BR-09 / B3.8) ───────────────────────────────────
+logging:
+  level:
+    root: INFO
+    com.belajar.bnirevive: DEBUG
+    org.hibernate.SQL: WARN
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
