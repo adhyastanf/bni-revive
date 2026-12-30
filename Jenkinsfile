@@ -24,9 +24,9 @@ pipeline {
     }
 
     stage('Unit Test') {
-      steps {
-        // ganti sesuai bahasa, mis. 'npm ci && npm test' atau 'go test ./...'
-        sh 'echo "BELUM ADA TEST - isi command test di sini"'
+      steps { sh './mvnw -B test' }
+      post {
+        always { junit testResults: 'target/surefire-reports/*.xml' }
       }
     }
 
