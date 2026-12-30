@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bni-revive
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bni-revive
+  template:
+    metadata:
+      labels:
+        app: bni-revive
+    spec:
+      containers:
+        - name: bni-revive
+          image: IMAGE_PLACEHOLDER
+          imagePullPolicy: Never      # image dikirim langsung ke node minikube
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: bni-revive-config
+            - secretRef:
+                name: bni-revive-secret
+                optional: true        # aman walau Secret-nya belum dibuat
+          readinessProbe:             # pod dianggap siap kalau port udah kebuka
+            tcpSocket:
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 5
