@@ -80,20 +80,36 @@ pipeline {
     }
 
     stage('Dynamic Scan (OWASP ZAP)') {
-      steps {
-        sh '''
-          # Ambil URL Service staging lewat NodePort / Minikube IP
-          MINIKUBE_IP=$(minikube ip)
-          NODE_PORT=$(kubectl get svc $APP-service -n $STAGING_NS -o jsonpath='{.spec.ports[0].nodePort}')
-          TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
+          steps {
+            sh '''
+              set -e
 
-          docker run --rm --network host -v $(pwd):/zap/wrk/:rw \
-            ghcr.io/zaproxy/zaproxy:stable zap-baseline.py \
-            -t "${TARGET_URL}" \
-            -r zap-report.html || true
-        '''
-      }
-    }
+              # 1. Ambil IP Minikube secara dinamis lewat kubectl
+              MINIKUBE_IP=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+
+              # 2. Fallback dinamis: kalau kosong, ambil langsung dari container Docker minikube
+              if [ -z "$MINIKUBE_IP" ]; then
+                MINIKUBE_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' minikube)
+              fi
+
+              # 3. Stop pipeline jika tetap tidak dapat IP
+              if [ -z "$MINIKUBE_IP" ]; then
+                echo "ERROR: Gagal mendapatkan IP Minikube secara dinamis."
+                exit 1
+              fi
+
+              NODE_PORT=$(kubectl get svc $APP-service -n $STAGING_NS -o jsonpath='{.spec.ports[0].nodePort}')
+              TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
+
+              echo "TARGET_URL = ${TARGET_URL}"
+
+              docker run --rm --network minikube -v "$(pwd):/zap/wrk/:rw" \
+                ghcr.io/zaproxy/zaproxy:stable zap-baseline.py \
+                -t "${TARGET_URL}" \
+                -r zap-report.html || true
+            '''
+          }
+        }
 
     stage('Change Management Approval') {
       steps {
