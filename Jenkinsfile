@@ -84,7 +84,7 @@ pipeline {
         sh '''
           # Ambil URL Service staging lewat NodePort / Minikube IP
           MINIKUBE_IP=$(minikube ip)
-          NODE_PORT=$(kubectl get svc $APP -n $STAGING_NS -o jsonpath='{.spec.ports[0].nodePort}')
+          NODE_PORT=$(kubectl get svc $APP-service -n $STAGING_NS -o jsonpath='{.spec.ports[0].nodePort}')
           TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
 
           docker run --rm --network host -v $(pwd):/zap/wrk/:rw \
