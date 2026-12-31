@@ -28,7 +28,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/login", "/api/auth/merchant/login",
                                 "/api/auth/refresh", "/api/merchants/register",
                                 "/api/public/merchant-registration-options",
-                                "/actuator/health", "/actuator/health/**").permitAll()
+                                "/actuator/health", "/actuator/health/**",
+                                "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/actuator/**").hasRole("ADMIN")
                         .anyRequest().authenticated()
                 )
