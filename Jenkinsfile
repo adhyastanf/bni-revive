@@ -47,15 +47,22 @@ pipeline {
                 checkout scm
 
                 script {
-                    env.GIT_SHA = sh(
+                    def commitSha = sh(
                         script: 'git rev-parse --short=12 HEAD',
                         returnStdout: true
                     ).trim()
 
-                    env.TAG = "${env.GIT_SHA}-${env.BUILD_NUMBER}"
+                    if (!commitSha) {
+                        error('Failed to retrieve Git commit SHA')
+                    }
 
-                    echo "Git SHA   : ${env.GIT_SHA}"
-                    echo "Image Tag : ${env.TAG}"
+                    def imageTag = "${commitSha}-${env.BUILD_NUMBER}"
+
+                    env.GIT_SHA = commitSha
+                    env.TAG = imageTag
+
+                    echo "Git SHA   : ${commitSha}"
+                    echo "Image Tag : ${imageTag}"
                 }
             }
         }
@@ -103,6 +110,12 @@ pipeline {
             steps {
                 sh '''
                     set -eu
+
+                    : "${GIT_SHA:?GIT_SHA is empty}"
+                    : "${TAG:?TAG is empty}"
+
+                    echo "=== Build Docker Image ==="
+                    echo "Image: $IMAGE:$TAG"
 
                     docker build \
                         --pull \
