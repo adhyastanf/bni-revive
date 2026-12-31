@@ -1,189 +1,517 @@
+
 pipeline {
-  agent any
+    agent any
 
-  options {
-    disableConcurrentBuilds()
-    skipDefaultCheckout()   // pull dilakukan di stage pertama
-  }
-
-  parameters {
-    string(name: 'IMAGE_TAG', defaultValue: '', trim: true,
-           description: 'Tag image. Kosongin = pakai nomor build')
-    choice(name: 'STAGING_NS',
-           choices: ['staging', 'dev', 'qa'],
-           description: 'Pilih namespace Kubernetes untuk Staging')
-    choice(name: 'PROD_NS',
-           choices: ['production', 'default'],
-           description: 'Pilih namespace Kubernetes untuk Production')
-  }
-
-  environment {
-    IMAGE         = "bni-revive"
-    TAG           = "${params.IMAGE_TAG ?: env.BUILD_NUMBER}"
-    STAGING_NS    = "${params.STAGING_NS}"
-    PROD_NS       = "${params.PROD_NS}"
-    APP           = "bni-revive"   // nama Deployment & Service di k8s
-    STAGING_PORT  = "8080"         // sesuaikan dengan port Service kamu
-  }
-
-  stages {
-    stage('Pull dari GitHub') {
-      steps { checkout scm }
+    options {
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        timestamps()
+        buildDiscarder(
+            logRotator(
+                numToKeepStr: '20',
+                artifactNumToKeepStr: '20'
+            )
+        )
     }
 
-    stage('Unit Test') {
-      steps { sh './mvnw -B test' }
-      post {
-        always { junit testResults: 'target/surefire-reports/*.xml' }
-      }
+    parameters {
+        choice(
+            name: 'STAGING_NS',
+            choices: ['staging', 'dev', 'qa'],
+            description: 'Pilih namespace Kubernetes untuk Staging'
+        )
     }
 
-    stage('Scan Source & Config') {
-      steps {
-        sh 'trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --output trivy-source.txt .'
-        sh 'trivy fs --scanners secret --exit-code 1 .'
-        sh 'trivy fs --scanners vuln,misconfig --severity CRITICAL --exit-code 1 .'
-      }
+    environment {
+        IMAGE       = 'bni-revive'
+        TAG         = ''
+        GIT_SHA     = ''
+        APP         = 'bni-revive'
+
+        STAGING_NS  = "${params.STAGING_NS}"
+        PROD_NS     = 'production'
+
+        // Jenkins named volume dan workspace subpath.
+        // Sesuaikan jika nama Jenkins job berubah.
+        JENKINS_VOLUME       = 'jenkins_home'
+        ZAP_VOLUME_SUBPATH   = 'workspace/bni-revive/zap-reports'
+
+        PROD_DEPLOYMENT_EXISTED = 'false'
+        PROD_PREVIOUS_REVISION  = ''
     }
 
-    stage('Build Image') {
-      steps { sh 'docker build -t $IMAGE:$TAG .' }
-    }
+    stages {
 
-    stage('Scan Image') {
-      steps {
-        sh 'trivy image --severity HIGH,CRITICAL --output trivy-image.txt $IMAGE:$TAG'
-        sh 'trivy image --severity CRITICAL --exit-code 1 $IMAGE:$TAG'
-      }
-    }
+        stage('Checkout Source Code') {
+            steps {
+                checkout scm
 
-    stage('Load Image ke Minikube') {
-      steps {
-        sh '''
-          if docker exec minikube systemctl is-active --quiet docker; then
-            docker save $IMAGE:$TAG | docker exec -i minikube docker load
-          else
-            docker save $IMAGE:$TAG | docker exec -i minikube ctr -n k8s.io images import -
-          fi
-        '''
-      }
-    }
+                script {
+                    env.GIT_SHA = sh(
+                        script: 'git rev-parse --short=12 HEAD',
+                        returnStdout: true
+                    ).trim()
 
-    stage('Deploy to Staging') {
-      steps {
-        sh 'kubectl create namespace $STAGING_NS --dry-run=client -o yaml | kubectl apply -f -'
-        sh 'kubectl apply -n $STAGING_NS -f k8s/configmap.yaml'
-        sh 'sed "s|IMAGE_PLACEHOLDER|$IMAGE:$TAG|" k8s/deployment.yaml | kubectl apply -n $STAGING_NS -f -'
-        sh 'kubectl apply -n $STAGING_NS -f k8s/service.yaml'
-        sh 'kubectl rollout status deployment/$APP -n $STAGING_NS --timeout=120s'
-      }
-    }
+                    env.TAG = "${env.GIT_SHA}-${env.BUILD_NUMBER}"
 
+                    echo "Git SHA   : ${env.GIT_SHA}"
+                    echo "Image Tag : ${env.TAG}"
+                }
+            }
+        }
 
-stage('DAST - OWASP ZAP') {
-    steps {
-        sh '''
-            set -eu
-
-            ZAP_REPORT_DIR="${WORKSPACE}/zap-reports"
-
-            echo "=== Prepare ZAP Report Directory ==="
-
-            rm -rf "${ZAP_REPORT_DIR}"
-            install -d -m 0770 "${ZAP_REPORT_DIR}"
-
-            echo "=== Verify Report Directory ==="
-
-            docker run --rm \
-                --user "$(id -u):$(id -g)" \
-                --mount type=volume,src=jenkins_home,dst=/zap/wrk,volume-subpath=workspace/bni-revive/zap-reports \
-                --entrypoint sh \
-                ghcr.io/zaproxy/zaproxy:stable \
-                -c '
+        stage('Validate Environment') {
+            steps {
+                sh '''
                     set -eu
-                    id
-                    ls -ldn /zap/wrk
-                    touch /zap/wrk/permission-test
-                    rm /zap/wrk/permission-test
-                    echo "ZAP REPORT DIRECTORY WRITABLE"
-                '
 
-            echo "=== Get Staging Target ==="
+                    echo "=== Validate Kubernetes Context ==="
 
-            MINIKUBE_IP=$(kubectl get nodes \
-                -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+                    kubectl config current-context
+                    kubectl get nodes
 
-            NODE_PORT=$(kubectl get svc "${APP}-service" \
-                -n "${STAGING_NS}" \
-                -o jsonpath='{.spec.ports[0].nodePort}')
+                    echo "=== Validate Namespace ==="
 
-            TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
+                    if [ "$STAGING_NS" = "$PROD_NS" ]; then
+                        echo "ERROR: Staging and Production namespace cannot be the same."
+                        exit 1
+                    fi
 
-            echo "Target: ${TARGET_URL}"
+                    echo "Staging Namespace    : $STAGING_NS"
+                    echo "Production Namespace : $PROD_NS"
+                '''
+            }
+        }
 
-            echo "=== Run OWASP ZAP Baseline Scan ==="
+        stage('Unit Test') {
+            steps {
+                sh './mvnw -B test'
+            }
 
-            docker run --rm \
-                --network minikube \
-                --user "$(id -u):$(id -g)" \
-                --mount type=volume,src=jenkins_home,dst=/zap/wrk,volume-subpath=workspace/bni-revive/zap-reports \
-                --env HOME=/tmp \
-                ghcr.io/zaproxy/zaproxy:stable \
-                zap-baseline.py \
-                    -t "${TARGET_URL}" \
-                    -m 3 \
-                    -T 10 \
-                    -I \
-                    -r zap-report.html \
-                    -J zap-report.json
+            post {
+                always {
+                    junit(
+                        testResults: 'target/surefire-reports/*.xml',
+                        allowEmptyResults: false
+                    )
+                }
+            }
+        }
 
-            echo "=== ZAP Scan Completed ==="
-        '''
+        stage('Scan Source & Config') {
+            steps {
+                sh '''
+                    set +e
+
+                    echo "=== Trivy Source & Misconfiguration Scan ==="
+
+                    trivy fs \
+                        --scanners vuln,misconfig \
+                        --severity HIGH,CRITICAL \
+                        --exit-code 1 \
+                        --format table \
+                        --output trivy-source.txt \
+                        .
+
+                    SOURCE_STATUS=$?
+
+                    echo "=== Trivy Secret Scan ==="
+
+                    trivy fs \
+                        --scanners secret \
+                        --exit-code 1 \
+                        --format table \
+                        --output trivy-secrets.txt \
+                        .
+
+                    SECRET_STATUS=$?
+
+                    set -e
+
+                    if [ "$SOURCE_STATUS" -ne 0 ] || [ "$SECRET_STATUS" -ne 0 ]; then
+                        echo "Security gate FAILED: Source/config or secret findings detected."
+                        exit 1
+                    fi
+
+                    echo "Source security scan PASSED."
+                '''
+            }
+
+            post {
+                always {
+                    archiveArtifacts(
+                        artifacts: 'trivy-*.txt',
+                        allowEmptyArchive: true,
+                        fingerprint: true
+                    )
+                }
+            }
+        }
+
+        stage('Build Docker Image') {
+            steps {
+                sh '''
+                    set -eu
+
+                    docker build \
+                        --pull \
+                        --label "org.opencontainers.image.revision=$GIT_SHA" \
+                        --label "org.opencontainers.image.version=$TAG" \
+                        -t "$IMAGE:$TAG" \
+                        .
+                '''
+            }
+        }
+
+        stage('Scan Docker Image') {
+            steps {
+                sh '''
+                    set -eu
+
+                    echo "=== Trivy Image Scan ==="
+
+                    trivy image \
+                        --severity HIGH,CRITICAL \
+                        --exit-code 1 \
+                        --format table \
+                        --output trivy-image.txt \
+                        "$IMAGE:$TAG"
+
+                    echo "Image security scan PASSED."
+                '''
+            }
+
+            post {
+                always {
+                    archiveArtifacts(
+                        artifacts: 'trivy-image.txt',
+                        allowEmptyArchive: true,
+                        fingerprint: true
+                    )
+                }
+            }
+        }
+
+        stage('Load Image ke Minikube') {
+            steps {
+                sh '''
+                    set -eu
+
+                    echo "=== Load Image into Minikube ==="
+
+                    docker image inspect "$IMAGE:$TAG" > /dev/null
+
+                    if docker exec minikube systemctl is-active --quiet docker; then
+
+                        docker save "$IMAGE:$TAG" | \
+                            docker exec -i minikube docker load
+
+                    else
+
+                        docker save "$IMAGE:$TAG" | \
+                            docker exec -i minikube ctr \
+                                -n k8s.io images import -
+
+                    fi
+
+                    echo "Image loaded: $IMAGE:$TAG"
+                '''
+            }
+        }
+
+        stage('Deploy to Staging') {
+            steps {
+                sh '''
+                    set -eu
+
+                    echo "=== Prepare Staging Namespace ==="
+
+                    kubectl create namespace "$STAGING_NS" \
+                        --dry-run=client -o yaml | \
+                        kubectl apply -f -
+
+                    echo "=== Apply ConfigMap ==="
+
+                    kubectl apply \
+                        -n "$STAGING_NS" \
+                        -f k8s/configmap.yaml
+
+                    echo "=== Apply Deployment ==="
+
+                    sed "s|IMAGE_PLACEHOLDER|$IMAGE:$TAG|g" \
+                        k8s/deployment.yaml | \
+                        kubectl apply -n "$STAGING_NS" -f -
+
+                    echo "=== Apply Service ==="
+
+                    kubectl apply \
+                        -n "$STAGING_NS" \
+                        -f k8s/service.yaml
+
+                    echo "=== Verify Staging Rollout ==="
+
+                    kubectl rollout status \
+                        deployment/"$APP" \
+                        -n "$STAGING_NS" \
+                        --timeout=180s
+
+                    echo "=== Verify Service Endpoints ==="
+
+                    ENDPOINTS=$(kubectl get endpoints "$APP-service" \
+                        -n "$STAGING_NS" \
+                        -o jsonpath='{.subsets[*].addresses[*].ip}')
+
+                    if [ -z "$ENDPOINTS" ]; then
+                        echo "ERROR: Staging service has no ready endpoints."
+                        exit 1
+                    fi
+
+                    echo "Staging endpoints: $ENDPOINTS"
+
+                    kubectl get pods -n "$STAGING_NS"
+                    kubectl get svc -n "$STAGING_NS"
+                '''
+            }
+        }
+
+        stage('DAST - OWASP ZAP Baseline') {
+            steps {
+                sh '''
+                    set -eu
+
+                    ZAP_REPORT_DIR="${WORKSPACE}/zap-reports"
+
+                    echo "=== Prepare ZAP Report Directory ==="
+
+                    rm -rf "$ZAP_REPORT_DIR"
+                    install -d -m 0770 "$ZAP_REPORT_DIR"
+
+                    echo "=== Verify ZAP Report Permission ==="
+
+                    docker run --rm \
+                        --user "$(id -u):$(id -g)" \
+                        --mount type=volume,src="$JENKINS_VOLUME",dst=/zap/wrk,volume-subpath="$ZAP_VOLUME_SUBPATH" \
+                        --entrypoint sh \
+                        ghcr.io/zaproxy/zaproxy:stable \
+                        -c '
+                            set -eu
+                            id
+                            ls -ldn /zap/wrk
+                            touch /zap/wrk/permission-test
+                            rm /zap/wrk/permission-test
+                            echo "ZAP REPORT DIRECTORY WRITABLE"
+                        '
+
+                    echo "=== Get Staging Target ==="
+
+                    MINIKUBE_IP=$(kubectl get nodes \
+                        -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+
+                    NODE_PORT=$(kubectl get svc "$APP-service" \
+                        -n "$STAGING_NS" \
+                        -o jsonpath='{.spec.ports[0].nodePort}')
+
+                    if [ -z "$MINIKUBE_IP" ] || [ -z "$NODE_PORT" ]; then
+                        echo "ERROR: Cannot determine Staging target."
+                        exit 1
+                    fi
+
+                    TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
+
+                    echo "Target: $TARGET_URL"
+
+                    echo "=== Run OWASP ZAP Baseline ==="
+
+                    docker run --rm \
+                        --network minikube \
+                        --user "$(id -u):$(id -g)" \
+                        --mount type=volume,src="$JENKINS_VOLUME",dst=/zap/wrk,volume-subpath="$ZAP_VOLUME_SUBPATH" \
+                        --env HOME=/tmp \
+                        ghcr.io/zaproxy/zaproxy:stable \
+                        zap-baseline.py \
+                            -t "$TARGET_URL" \
+                            -m 3 \
+                            -T 10 \
+                            -I \
+                            -r zap-report.html \
+                            -J zap-report.json
+
+                    echo "=== Verify ZAP Reports ==="
+
+                    test -s "$ZAP_REPORT_DIR/zap-report.html"
+                    test -s "$ZAP_REPORT_DIR/zap-report.json"
+
+                    echo "ZAP reports generated successfully."
+                '''
+            }
+
+            post {
+                always {
+                    archiveArtifacts(
+                        artifacts: 'zap-reports/**',
+                        allowEmptyArchive: true,
+                        fingerprint: true
+                    )
+                }
+            }
+        }
+
+        stage('Change Management Approval') {
+            steps {
+                timeout(time: 30, unit: 'MINUTES') {
+                    input(
+                        message: """
+                        Review Jenkins build artifacts:
+
+                        - trivy-source.txt
+                        - trivy-secrets.txt
+                        - trivy-image.txt
+                        - zap-reports/zap-report.html
+                        - zap-reports/zap-report.json
+
+                        Approve deployment to Production namespace?
+                        """,
+                        ok: 'Approve & Deploy Production'
+                    )
+                }
+            }
+        }
+
+        stage('Deploy & Verify Production') {
+            steps {
+                script {
+
+                    // Simpan revision deployment sebelum perubahan.
+                    env.PROD_DEPLOYMENT_EXISTED = (
+                        sh(
+                            script: """
+                                kubectl get deployment "$APP" \
+                                    -n "$PROD_NS" >/dev/null 2>&1
+                            """,
+                            returnStatus: true
+                        ) == 0
+                    ) ? 'true' : 'false'
+
+                    if (env.PROD_DEPLOYMENT_EXISTED == 'true') {
+                        env.PROD_PREVIOUS_REVISION = sh(
+                            script: """
+                                kubectl get deployment "$APP" \
+                                    -n "$PROD_NS" \
+                                    -o jsonpath='{.metadata.annotations.deployment\\\\.kubernetes\\\\.io/revision}'
+                            """,
+                            returnStdout: true
+                        ).trim()
+                    }
+
+                    try {
+
+                        sh '''
+                            set -eu
+
+                            echo "=== Prepare Production Namespace ==="
+
+                            kubectl create namespace "$PROD_NS" \
+                                --dry-run=client -o yaml | \
+                                kubectl apply -f -
+
+                            echo "=== Apply ConfigMap ==="
+
+                            kubectl apply \
+                                -n "$PROD_NS" \
+                                -f k8s/configmap.yaml
+
+                            echo "=== Deploy Production ==="
+
+                            sed "s|IMAGE_PLACEHOLDER|$IMAGE:$TAG|g" \
+                                k8s/deployment.yaml | \
+                                kubectl apply -n "$PROD_NS" -f -
+
+                            kubectl apply \
+                                -n "$PROD_NS" \
+                                -f k8s/service.yaml
+
+                            echo "=== Verify Production Rollout ==="
+
+                            kubectl rollout status \
+                                deployment/"$APP" \
+                                -n "$PROD_NS" \
+                                --timeout=180s
+
+                            echo "=== Verify Production Endpoints ==="
+
+                            ENDPOINTS=$(kubectl get endpoints "$APP-service" \
+                                -n "$PROD_NS" \
+                                -o jsonpath='{.subsets[*].addresses[*].ip}')
+
+                            if [ -z "$ENDPOINTS" ]; then
+                                echo "ERROR: Production service has no ready endpoints."
+                                exit 1
+                            fi
+
+                            echo "Production endpoints: $ENDPOINTS"
+
+                            kubectl get pods -n "$PROD_NS"
+                            kubectl get svc -n "$PROD_NS"
+                        '''
+
+                    } catch (err) {
+
+                        echo "Production deployment or verification failed."
+
+                        if (
+                            env.PROD_DEPLOYMENT_EXISTED == 'true' &&
+                            env.PROD_PREVIOUS_REVISION?.trim()
+                        ) {
+
+                            echo "Rolling back to revision ${env.PROD_PREVIOUS_REVISION}"
+
+                            sh """
+                                kubectl rollout undo deployment/"$APP" \
+                                    -n "$PROD_NS" \
+                                    --to-revision=${env.PROD_PREVIOUS_REVISION}
+
+                                kubectl rollout status deployment/"$APP" \
+                                    -n "$PROD_NS" \
+                                    --timeout=180s
+                            """
+
+                        } else {
+
+                            echo "No previous deployment exists. Removing failed initial deployment."
+
+                            sh '''
+                                kubectl delete deployment "$APP" \
+                                    -n "$PROD_NS" \
+                                    --ignore-not-found=true
+                            '''
+                        }
+
+                        throw err
+                    }
+                }
+            }
+        }
     }
 
     post {
         always {
-            archiveArtifacts(
-                artifacts: 'zap-reports/**',
-                allowEmptyArchive: true,
-                fingerprint: true
-            )
+            echo '=== Pipeline Finished ==='
+
+            echo "Image: ${env.IMAGE}:${env.TAG}"
+            echo "Staging Namespace: ${env.STAGING_NS}"
+            echo "Production Namespace: ${env.PROD_NS}"
+        }
+
+        success {
+            echo 'Pipeline completed successfully.'
+        }
+
+        failure {
+            echo 'Pipeline failed. Review Jenkins console output and archived reports.'
+        }
+
+        aborted {
+            echo 'Pipeline was aborted.'
         }
     }
-}
-
-
-    stage('Change Management Approval') {
-      steps {
-        input message: 'Cek artifact trivy-source.txt, trivy-image.txt, & zap-report.html. Lanjut deploy ke Production?',
-              ok: 'Approve & Deploy Prod'
-      }
-    }
-
-    stage('Deploy to Production') {
-      steps {
-        sh 'kubectl create namespace $PROD_NS --dry-run=client -o yaml | kubectl apply -f -'
-        sh 'kubectl apply -n $PROD_NS -f k8s/configmap.yaml'
-        sh 'sed "s|IMAGE_PLACEHOLDER|$IMAGE:$TAG|" k8s/deployment.yaml | kubectl apply -n $PROD_NS -f -'
-        sh 'kubectl apply -n $PROD_NS -f k8s/service.yaml'
-      }
-    }
-
-    stage('Verify Production') {
-      steps { sh 'kubectl rollout status deployment/$APP -n $PROD_NS --timeout=120s' }
-      post {
-        failure { sh 'kubectl rollout undo deployment/$APP -n $PROD_NS' }
-      }
-    }
-  }
-
-  post {
-    always {
-      archiveArtifacts(
-        artifacts: 'trivy-*.txt,zap-reports/*.html',
-        allowEmptyArchive: true,
-        fingerprint: true
-      )
-    }
-  }
 }
