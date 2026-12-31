@@ -79,37 +79,57 @@ pipeline {
       }
     }
 
-    stage('Dynamic Scan (OWASP ZAP)') {
-          steps {
-            sh '''
-              set -e
 
-              # 1. Ambil IP Minikube secara dinamis lewat kubectl
-              MINIKUBE_IP=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+stage('Dynamic Scan (OWASP ZAP)') {
+    steps {
+        sh '''
+            set -eu
 
-              # 2. Fallback dinamis: kalau kosong, ambil langsung dari container Docker minikube
-              if [ -z "$MINIKUBE_IP" ]; then
-                MINIKUBE_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' minikube)
-              fi
+            mkdir -p zap-reports
 
-              # 3. Stop pipeline jika tetap tidak dapat IP
-              if [ -z "$MINIKUBE_IP" ]; then
-                echo "ERROR: Gagal mendapatkan IP Minikube secara dinamis."
+            # Get Minikube IP
+            MINIKUBE_IP=$(kubectl get nodes \
+              -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+
+            if [ -z "$MINIKUBE_IP" ]; then
+                echo "ERROR: Minikube IP unavailable"
                 exit 1
-              fi
+            fi
 
-              NODE_PORT=$(kubectl get svc $APP-service -n $STAGING_NS -o jsonpath='{.spec.ports[0].nodePort}')
-              TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
+            # Get staging NodePort
+            NODE_PORT=$(kubectl get svc "$APP-service" \
+              -n "$STAGING_NS" \
+              -o jsonpath='{.spec.ports[0].nodePort}')
 
-              echo "TARGET_URL = ${TARGET_URL}"
+            if [ -z "$NODE_PORT" ]; then
+                echo "ERROR: Staging NodePort unavailable"
+                exit 1
+            fi
 
-              docker run --rm --network minikube -v "$(pwd):/zap/wrk/:rw" \
-                ghcr.io/zaproxy/zaproxy:stable zap-baseline.py \
-                -t "${TARGET_URL}" \
-                -r zap-report.html || true
-            '''
-          }
-        }
+            TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
+
+            echo "Scanning: $TARGET_URL"
+
+            # Run ZAP baseline scan
+            docker run --rm \
+              --network minikube \
+              -v "$(pwd)/zap-reports:/zap/wrk/:rw" \
+              ghcr.io/zaproxy/zaproxy:stable \
+              zap-baseline.py \
+              -t "$TARGET_URL" \
+              -m 3 \
+              -T 10 \
+              -I \
+              -r zap-report.html
+
+            # Validate report
+            test -s zap-reports/zap-report.html
+
+            echo "ZAP report generated successfully"
+        '''
+    }
+}
+
 
     stage('Change Management Approval') {
       steps {
@@ -136,8 +156,12 @@ pipeline {
   }
 
   post {
-    always {
-      archiveArtifacts artifacts: 'trivy-*.txt,zap-report.html', allowEmptyArchive: true
-    }
+      always {
+          archiveArtifacts(
+              artifacts: 'trivy-*.txt,zap-reports/*.html',
+              allowEmptyArchive: true,
+              fingerprint: true
+          )
+      }
   }
 }
