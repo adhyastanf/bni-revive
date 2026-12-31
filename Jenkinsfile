@@ -79,67 +79,79 @@ pipeline {
       }
     }
 
-    stage('DAST - OWASP ZAP') {
-        steps {
-            sh '''
-                set -eu
 
-                ZAP_REPORT_DIR="${WORKSPACE}/zap-reports"
+stage('DAST - OWASP ZAP') {
+    steps {
+        sh '''
+            set -eu
 
-                rm -rf "${ZAP_REPORT_DIR}"
+            ZAP_REPORT_DIR="${WORKSPACE}/zap-reports"
 
-                install -d -m 0770 "${ZAP_REPORT_DIR}"
+            echo "=== Prepare ZAP Report Directory ==="
 
-                echo "Checking report directory permission..."
+            rm -rf "${ZAP_REPORT_DIR}"
+            install -d -m 0770 "${ZAP_REPORT_DIR}"
 
-                stat -c '%u:%g %a %n' "${ZAP_REPORT_DIR}"
+            echo "=== Verify Report Directory ==="
 
-                docker run --rm \
-                    --user "$(id -u):$(id -g)" \
-                    --volume "${ZAP_REPORT_DIR}:/zap/wrk:rw" \
-                    --entrypoint sh \
-                    ghcr.io/zaproxy/zaproxy:stable \
-                    -c 'id && touch /zap/wrk/permission-test && rm /zap/wrk/permission-test'
+            docker run --rm \
+                --user "$(id -u):$(id -g)" \
+                --mount type=volume,src=jenkins_home,dst=/zap/wrk,volume-subpath=workspace/bni-revive/zap-reports \
+                --entrypoint sh \
+                ghcr.io/zaproxy/zaproxy:stable \
+                -c '
+                    set -eu
+                    id
+                    ls -ldn /zap/wrk
+                    touch /zap/wrk/permission-test
+                    rm /zap/wrk/permission-test
+                    echo "ZAP REPORT DIRECTORY WRITABLE"
+                '
 
-                echo "Report directory is writable."
+            echo "=== Get Staging Target ==="
 
-                MINIKUBE_IP=$(kubectl get nodes \
-                    -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+            MINIKUBE_IP=$(kubectl get nodes \
+                -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
 
-                NODE_PORT=$(kubectl get svc "${APP}-service" \
-                    -n "${STAGING_NS}" \
-                    -o jsonpath='{.spec.ports[0].nodePort}')
+            NODE_PORT=$(kubectl get svc "${APP}-service" \
+                -n "${STAGING_NS}" \
+                -o jsonpath='{.spec.ports[0].nodePort}')
 
-                TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
+            TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
 
-                echo "Scanning: ${TARGET_URL}"
+            echo "Target: ${TARGET_URL}"
 
-                docker run --rm \
-                    --network minikube \
-                    --user "$(id -u):$(id -g)" \
-                    --env HOME=/tmp \
-                    --volume "${ZAP_REPORT_DIR}:/zap/wrk:rw" \
-                    ghcr.io/zaproxy/zaproxy:stable \
-                    zap-baseline.py \
-                        -t "${TARGET_URL}" \
-                        -m 3 \
-                        -T 10 \
-                        -I \
-                        -r zap-report.html
+            echo "=== Run OWASP ZAP Baseline Scan ==="
 
-                echo "ZAP scan completed."
-            '''
-        }
-      post {
-        always {
-          archiveArtifacts(
-            artifacts: 'trivy-*.txt,zap-reports/*.html',
-            allowEmptyArchive: true,
-            fingerprint: true
-          )
-        }
-      }
+            docker run --rm \
+                --network minikube \
+                --user "$(id -u):$(id -g)" \
+                --mount type=volume,src=jenkins_home,dst=/zap/wrk,volume-subpath=workspace/bni-revive/zap-reports \
+                --env HOME=/tmp \
+                ghcr.io/zaproxy/zaproxy:stable \
+                zap-baseline.py \
+                    -t "${TARGET_URL}" \
+                    -m 3 \
+                    -T 10 \
+                    -I \
+                    -r zap-report.html \
+                    -J zap-report.json
+
+            echo "=== ZAP Scan Completed ==="
+        '''
     }
+
+    post {
+        always {
+            archiveArtifacts(
+                artifacts: 'zap-reports/**',
+                allowEmptyArchive: true,
+                fingerprint: true
+            )
+        }
+    }
+}
+
 
     stage('Change Management Approval') {
       steps {
