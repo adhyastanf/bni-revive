@@ -79,57 +79,40 @@ pipeline {
       }
     }
 
-
-stage('Dynamic Scan (OWASP ZAP)') {
-    steps {
+    stage('DAST - OWASP ZAP') {
+      steps {
         sh '''
-            set -eu
+          set -eu
+          rm -rf zap-reports
+          mkdir -p zap-reports
 
-            mkdir -p zap-reports
+          MINIKUBE_IP=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+          [ -n "$MINIKUBE_IP" ]
 
-            # Get Minikube IP
-            MINIKUBE_IP=$(kubectl get nodes \
-              -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+          NODE_PORT=$(kubectl get svc "${APP}-service" -n "${STAGING_NS}" -o jsonpath='{.spec.ports[0].nodePort}')
+          [ -n "$NODE_PORT" ]
 
-            if [ -z "$MINIKUBE_IP" ]; then
-                echo "ERROR: Minikube IP unavailable"
-                exit 1
-            fi
+          TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
+          echo "Scanning: ${TARGET_URL}"
 
-            # Get staging NodePort
-            NODE_PORT=$(kubectl get svc "$APP-service" \
-              -n "$STAGING_NS" \
-              -o jsonpath='{.spec.ports[0].nodePort}')
-
-            if [ -z "$NODE_PORT" ]; then
-                echo "ERROR: Staging NodePort unavailable"
-                exit 1
-            fi
-
-            TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
-
-            echo "Scanning: $TARGET_URL"
-
-            # Run ZAP baseline scan
-            docker run --rm \
-              --network minikube \
-              -v "$(pwd)/zap-reports:/zap/wrk/:rw" \
-              ghcr.io/zaproxy/zaproxy:stable \
-              zap-baseline.py \
-              -t "$TARGET_URL" \
-              -m 3 \
-              -T 10 \
-              -I \
-              -r zap-report.html
-
-            # Validate report
-            test -s zap-reports/zap-report.html
-
-            echo "ZAP report generated successfully"
+          docker run --rm --network minikube \
+            -u "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -v "$(pwd)/zap-reports:/zap/wrk/:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t "${TARGET_URL}" -m 3 -T 10 -I -r zap-report.html
         '''
+      }
+      post {
+        always {
+          archiveArtifacts(
+            artifacts: 'trivy-*.txt,zap-reports/*.html',
+            allowEmptyArchive: true,
+            fingerprint: true
+          )
+        }
+      }
     }
-}
-
 
     stage('Change Management Approval') {
       steps {
@@ -156,12 +139,12 @@ stage('Dynamic Scan (OWASP ZAP)') {
   }
 
   post {
-      always {
-          archiveArtifacts(
-              artifacts: 'trivy-*.txt,zap-reports/*.html',
-              allowEmptyArchive: true,
-              fingerprint: true
-          )
-      }
+    always {
+      archiveArtifacts(
+        artifacts: 'trivy-*.txt,zap-reports/*.html',
+        allowEmptyArchive: true,
+        fingerprint: true
+      )
+    }
   }
 }
