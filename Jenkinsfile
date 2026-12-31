@@ -333,33 +333,20 @@ pipeline {
 
                 stage('DAST - OWASP ZAP API Scan') {
                     steps {
-                        withCredentials([string(credentialsId: 'bni-revive-bearer-token', variable: 'BEARER_TOKEN')]) {
+                        withCredentials([
+                            usernamePassword(
+                                credentialsId: 'bni-revive-api-login',
+                                usernameVariable: 'API_USER',
+                                passwordVariable: 'API_PASS'
+                            )
+                        ]) {
                             sh '''
                                 set -eu
 
                                 echo "=== Prepare ZAP Reports ==="
-
-                                rm -f "$WORKSPACE/zap-report.html"
-                                rm -f "$WORKSPACE/zap-report.json"
-
-                                echo "=== Verify ZAP Report Permission ==="
-
-                                docker run --rm \
-                                    --user "$(id -u):$(id -g)" \
-                                    --mount type=volume,src="$JENKINS_VOLUME",dst=/zap/wrk,volume-subpath="$ZAP_VOLUME_SUBPATH" \
-                                    --entrypoint sh \
-                                    ghcr.io/zaproxy/zaproxy:stable \
-                                    -c '
-                                        set -eu
-                                        id
-                                        ls -ldn /zap/wrk
-                                        touch /zap/wrk/permission-test
-                                        rm /zap/wrk/permission-test
-                                        echo "ZAP WORKSPACE WRITABLE"
-                                    '
+                                rm -f "$WORKSPACE/zap-report.html" "$WORKSPACE/zap-report.json"
 
                                 echo "=== Get Staging Target ==="
-
                                 MINIKUBE_IP=$(kubectl get nodes \
                                     -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
 
@@ -367,26 +354,35 @@ pipeline {
                                     -n "$STAGING_NS" \
                                     -o jsonpath='{.spec.ports[0].nodePort}')
 
-                                if [ -z "$MINIKUBE_IP" ] || [ -z "$NODE_PORT" ]; then
-                                    echo "ERROR: Cannot determine Staging target."
-                                    exit 1
-                                fi
-
                                 TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
                                 OPENAPI_URL="${TARGET_URL}/v3/api-docs"
+                                LOGIN_URL="${TARGET_URL}/api/auth/login"   # <-- sesuaikan endpoint login kamu
 
                                 echo "Target  : $TARGET_URL"
                                 echo "OpenAPI : $OPENAPI_URL"
 
-                                echo "=== Verify OpenAPI Endpoint ==="
+                                echo "=== Fetch Fresh JWT Token ==="
+                                LOGIN_RESP=$(docker run --rm --network minikube curlimages/curl:latest \
+                                    -fsS -X POST "$LOGIN_URL" \
+                                    -H "Content-Type: application/json" \
+                                    -d "{\\"username\\":\\"${API_USER}\\",\\"password\\":\\"${API_PASS}\\"}")
 
-                                docker run --rm \
-                                    --network minikube \
-                                    curlimages/curl:latest \
-                                    -fsS -H "Authorization: Bearer ${BEARER_TOKEN}" "$OPENAPI_URL" > /dev/null
+                                # Ambil nilai token dari JSON (sesuaikan key: accessToken / token / data.accessToken)
+                                BEARER_TOKEN=$(echo "$LOGIN_RESP" | python3 -c "import sys, json; d=json.load(sys.stdin); print(d.get('accessToken') or d.get('token') or d.get('data',{}).get('accessToken',''))")
+
+                                if [ -z "$BEARER_TOKEN" ]; then
+                                    echo "ERROR: Gagal mengambil Bearer token dari $LOGIN_URL"
+                                    echo "Response: $LOGIN_RESP"
+                                    exit 1
+                                fi
+
+                                echo "=== Test Auth ke Protected Endpoint ==="
+                                docker run --rm --network minikube curlimages/curl:latest \
+                                    -fsS -o /dev/null -w "HTTP Status /api/watchlist: %{http_code}\\n" \
+                                    -H "Authorization: Bearer ${BEARER_TOKEN}" \
+                                    "${TARGET_URL}/api/watchlist?page=0&size=20"
 
                                 echo "=== Run OWASP ZAP API Scan ==="
-
                                 docker run --rm \
                                     --network minikube \
                                     --user "$(id -u):$(id -g)" \
@@ -394,7 +390,7 @@ pipeline {
                                     --env HOME=/tmp \
                                     --env ZAP_AUTH_HEADER="Authorization" \
                                     --env ZAP_AUTH_HEADER_VALUE="Bearer ${BEARER_TOKEN}" \
-                                    --env ZAP_AUTH_HEADER_SITE="${MINIKUBE_IP}:${NODE_PORT}" \
+                                    --env ZAP_AUTH_HEADER_SITE="${MINIKUBE_IP}" \
                                     ghcr.io/zaproxy/zaproxy:stable \
                                     zap-api-scan.py \
                                         -t "$OPENAPI_URL" \
@@ -404,14 +400,9 @@ pipeline {
                                         -r zap-report.html \
                                         -J zap-report.json
 
-                                echo "=== Verify ZAP Reports ==="
-
                                 test -s "$WORKSPACE/zap-report.html"
                                 test -s "$WORKSPACE/zap-report.json"
-
                                 ls -lh "$WORKSPACE"/zap-report.*
-
-                                echo "ZAP reports generated successfully."
                             '''
                         }
                     }
