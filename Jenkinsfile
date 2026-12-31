@@ -335,7 +335,7 @@ pipeline {
                     steps {
                         withCredentials([
                             usernamePassword(
-                                    credentialsId: 'bni-revive-api-login',
+                                credentialsId: 'bni-revive-api-login',
                                 usernameVariable: 'API_USER',
                                 passwordVariable: 'API_PASS'
                             )
@@ -356,23 +356,23 @@ pipeline {
 
                                 TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
                                 OPENAPI_URL="${TARGET_URL}/v3/api-docs"
-                                LOGIN_URL="${TARGET_URL}/api/auth/login"   # <-- sesuaikan endpoint login kamu
+                                LOGIN_URL="${TARGET_URL}/api/auth/login"
 
                                 echo "Target  : $TARGET_URL"
                                 echo "OpenAPI : $OPENAPI_URL"
 
                                 echo "=== Fetch Fresh JWT Token ==="
+                                set +x
                                 LOGIN_RESP=$(docker run --rm --network minikube curlimages/curl:latest \
                                     -fsS -X POST "$LOGIN_URL" \
                                     -H "Content-Type: application/json" \
                                     -d "{\\"username\\":\\"${API_USER}\\",\\"password\\":\\"${API_PASS}\\"}")
 
-                                # Ambil nilai token dari JSON (sesuaikan key: accessToken / token / data.accessToken)
-                                BEARER_TOKEN=$(echo "$LOGIN_RESP" | python3 -c "import sys, json; d=json.load(sys.stdin); print(d.get('accessToken') or d.get('token') or d.get('data',{}).get('accessToken',''))")
+                                BEARER_TOKEN=$(echo "$LOGIN_RESP" | sed -n 's/.*"accessToken":"\\([^"]*\\)".*/\\1/p')
 
                                 if [ -z "$BEARER_TOKEN" ]; then
+                                    set -x
                                     echo "ERROR: Gagal mengambil Bearer token dari $LOGIN_URL"
-                                    echo "Response: $LOGIN_RESP"
                                     exit 1
                                 fi
 
@@ -399,7 +399,9 @@ pipeline {
                                         -I \
                                         -r zap-report.html \
                                         -J zap-report.json
+                                set -x
 
+                                echo "=== Verify ZAP Reports ==="
                                 test -s "$WORKSPACE/zap-report.html"
                                 test -s "$WORKSPACE/zap-report.json"
                                 ls -lh "$WORKSPACE"/zap-report.*
