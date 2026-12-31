@@ -335,7 +335,7 @@ pipeline {
                     steps {
                         withCredentials([
                             usernamePassword(
-                                credentialsId: 'bni-revive-api-login',
+                                    credentialsId: 'bni-revive-api-login',
                                 usernameVariable: 'API_USER',
                                 passwordVariable: 'API_PASS'
                             )
