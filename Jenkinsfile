@@ -80,29 +80,56 @@ pipeline {
     }
 
     stage('DAST - OWASP ZAP') {
-      steps {
-        sh '''
-          set -eu
-          rm -rf zap-reports
-          mkdir -p zap-reports
+        steps {
+            sh '''
+                set -eu
 
-          MINIKUBE_IP=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
-          [ -n "$MINIKUBE_IP" ]
+                ZAP_REPORT_DIR="${WORKSPACE}/zap-reports"
 
-          NODE_PORT=$(kubectl get svc "${APP}-service" -n "${STAGING_NS}" -o jsonpath='{.spec.ports[0].nodePort}')
-          [ -n "$NODE_PORT" ]
+                rm -rf "${ZAP_REPORT_DIR}"
 
-          TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
-          echo "Scanning: ${TARGET_URL}"
+                install -d -m 0770 "${ZAP_REPORT_DIR}"
 
-          docker run --rm --network minikube \
-            -u "$(id -u):$(id -g)" \
-            -e HOME=/tmp \
-            -v "$(pwd)/zap-reports:/zap/wrk/:rw" \
-            ghcr.io/zaproxy/zaproxy:stable \
-            zap-baseline.py -t "${TARGET_URL}" -m 3 -T 10 -I -r zap-report.html
-        '''
-      }
+                echo "Checking report directory permission..."
+
+                stat -c '%u:%g %a %n' "${ZAP_REPORT_DIR}"
+
+                docker run --rm \
+                    --user "$(id -u):$(id -g)" \
+                    --volume "${ZAP_REPORT_DIR}:/zap/wrk:rw" \
+                    --entrypoint sh \
+                    ghcr.io/zaproxy/zaproxy:stable \
+                    -c 'id && touch /zap/wrk/permission-test && rm /zap/wrk/permission-test'
+
+                echo "Report directory is writable."
+
+                MINIKUBE_IP=$(kubectl get nodes \
+                    -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+
+                NODE_PORT=$(kubectl get svc "${APP}-service" \
+                    -n "${STAGING_NS}" \
+                    -o jsonpath='{.spec.ports[0].nodePort}')
+
+                TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
+
+                echo "Scanning: ${TARGET_URL}"
+
+                docker run --rm \
+                    --network minikube \
+                    --user "$(id -u):$(id -g)" \
+                    --env HOME=/tmp \
+                    --volume "${ZAP_REPORT_DIR}:/zap/wrk:rw" \
+                    ghcr.io/zaproxy/zaproxy:stable \
+                    zap-baseline.py \
+                        -t "${TARGET_URL}" \
+                        -m 3 \
+                        -T 10 \
+                        -I \
+                        -r zap-report.html
+
+                echo "ZAP scan completed."
+            '''
+        }
       post {
         always {
           archiveArtifacts(
