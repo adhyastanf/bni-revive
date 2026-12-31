@@ -328,104 +328,104 @@ pipeline {
         }
 
         // ==========================================
-        // 9. DAST - OWASP ZAP BASELINE
-        // ==========================================
+                // 9. DAST - OWASP ZAP API SCAN
+                // ==========================================
 
+                stage('DAST - OWASP ZAP API Scan') {
+                    steps {
+                        withCredentials([string(credentialsId: 'bni-revive-bearer-token', variable: 'BEARER_TOKEN')]) {
+                            sh '''
+                                set -eu
 
-// ==========================================
-        // 9. DAST - OWASP ZAP API SCAN
-        // ==========================================
+                                echo "=== Prepare ZAP Reports ==="
 
-        stage('DAST - OWASP ZAP API Scan') {
-            steps {
-                sh '''
-                    set -eu
+                                rm -f "$WORKSPACE/zap-report.html"
+                                rm -f "$WORKSPACE/zap-report.json"
 
-                    echo "=== Prepare ZAP Reports ==="
+                                echo "=== Verify ZAP Report Permission ==="
 
-                    rm -f "$WORKSPACE/zap-report.html"
-                    rm -f "$WORKSPACE/zap-report.json"
+                                docker run --rm \
+                                    --user "$(id -u):$(id -g)" \
+                                    --mount type=volume,src="$JENKINS_VOLUME",dst=/zap/wrk,volume-subpath="$ZAP_VOLUME_SUBPATH" \
+                                    --entrypoint sh \
+                                    ghcr.io/zaproxy/zaproxy:stable \
+                                    -c '
+                                        set -eu
+                                        id
+                                        ls -ldn /zap/wrk
+                                        touch /zap/wrk/permission-test
+                                        rm /zap/wrk/permission-test
+                                        echo "ZAP WORKSPACE WRITABLE"
+                                    '
 
-                    echo "=== Verify ZAP Report Permission ==="
+                                echo "=== Get Staging Target ==="
 
-                    docker run --rm \
-                        --user "$(id -u):$(id -g)" \
-                        --mount type=volume,src="$JENKINS_VOLUME",dst=/zap/wrk,volume-subpath="$ZAP_VOLUME_SUBPATH" \
-                        --entrypoint sh \
-                        ghcr.io/zaproxy/zaproxy:stable \
-                        -c '
-                            set -eu
-                            id
-                            ls -ldn /zap/wrk
-                            touch /zap/wrk/permission-test
-                            rm /zap/wrk/permission-test
-                            echo "ZAP WORKSPACE WRITABLE"
-                        '
+                                MINIKUBE_IP=$(kubectl get nodes \
+                                    -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
 
-                    echo "=== Get Staging Target ==="
+                                NODE_PORT=$(kubectl get svc "$APP-service" \
+                                    -n "$STAGING_NS" \
+                                    -o jsonpath='{.spec.ports[0].nodePort}')
 
-                    MINIKUBE_IP=$(kubectl get nodes \
-                        -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+                                if [ -z "$MINIKUBE_IP" ] || [ -z "$NODE_PORT" ]; then
+                                    echo "ERROR: Cannot determine Staging target."
+                                    exit 1
+                                fi
 
-                    NODE_PORT=$(kubectl get svc "$APP-service" \
-                        -n "$STAGING_NS" \
-                        -o jsonpath='{.spec.ports[0].nodePort}')
+                                TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
+                                OPENAPI_URL="${TARGET_URL}/v3/api-docs"
 
-                    if [ -z "$MINIKUBE_IP" ] || [ -z "$NODE_PORT" ]; then
-                        echo "ERROR: Cannot determine Staging target."
-                        exit 1
-                    fi
+                                echo "Target  : $TARGET_URL"
+                                echo "OpenAPI : $OPENAPI_URL"
 
-                    TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
-                    OPENAPI_URL="${TARGET_URL}/v3/api-docs"
+                                echo "=== Verify OpenAPI Endpoint ==="
 
-                    echo "Target  : $TARGET_URL"
-                    echo "OpenAPI : $OPENAPI_URL"
+                                docker run --rm \
+                                    --network minikube \
+                                    curlimages/curl:latest \
+                                    -fsS -H "Authorization: Bearer ${BEARER_TOKEN}" "$OPENAPI_URL" > /dev/null
 
-                    echo "=== Verify OpenAPI Endpoint ==="
+                                echo "=== Run OWASP ZAP API Scan ==="
 
-                    docker run --rm \
-                        --network minikube \
-                        curlimages/curl:latest \
-                        -fsS "$OPENAPI_URL" > /dev/null
+                                docker run --rm \
+                                    --network minikube \
+                                    --user "$(id -u):$(id -g)" \
+                                    --mount type=volume,src="$JENKINS_VOLUME",dst=/zap/wrk,volume-subpath="$ZAP_VOLUME_SUBPATH" \
+                                    --env HOME=/tmp \
+                                    --env ZAP_AUTH_HEADER="Authorization" \
+                                    --env ZAP_AUTH_HEADER_VALUE="Bearer ${BEARER_TOKEN}" \
+                                    --env ZAP_AUTH_HEADER_SITE="${MINIKUBE_IP}:${NODE_PORT}" \
+                                    ghcr.io/zaproxy/zaproxy:stable \
+                                    zap-api-scan.py \
+                                        -t "$OPENAPI_URL" \
+                                        -f openapi \
+                                        -T 10 \
+                                        -I \
+                                        -r zap-report.html \
+                                        -J zap-report.json
 
-                    echo "=== Run OWASP ZAP API Scan ==="
+                                echo "=== Verify ZAP Reports ==="
 
-                    docker run --rm \
-                        --network minikube \
-                        --user "$(id -u):$(id -g)" \
-                        --mount type=volume,src="$JENKINS_VOLUME",dst=/zap/wrk,volume-subpath="$ZAP_VOLUME_SUBPATH" \
-                        --env HOME=/tmp \
-                        ghcr.io/zaproxy/zaproxy:stable \
-                        zap-api-scan.py \
-                            -t "$OPENAPI_URL" \
-                            -f openapi \
-                            -T 10 \
-                            -I \
-                            -r zap-report.html \
-                            -J zap-report.json
+                                test -s "$WORKSPACE/zap-report.html"
+                                test -s "$WORKSPACE/zap-report.json"
 
-                    echo "=== Verify ZAP Reports ==="
+                                ls -lh "$WORKSPACE"/zap-report.*
 
-                    test -s "$WORKSPACE/zap-report.html"
-                    test -s "$WORKSPACE/zap-report.json"
+                                echo "ZAP reports generated successfully."
+                            '''
+                        }
+                    }
 
-                    ls -lh "$WORKSPACE"/zap-report.*
-
-                    echo "ZAP reports generated successfully."
-                '''
-            }
-
-            post {
-                always {
-                    archiveArtifacts(
-                        artifacts: 'zap-report.html,zap-report.json',
-                        allowEmptyArchive: true,
-                        fingerprint: true
-                    )
+                    post {
+                        always {
+                            archiveArtifacts(
+                                artifacts: 'zap-report.html,zap-report.json',
+                                allowEmptyArchive: true,
+                                fingerprint: true
+                            )
+                        }
+                    }
                 }
-            }
-        }
 
         // ==========================================
         // 10. CHANGE MANAGEMENT APPROVAL
