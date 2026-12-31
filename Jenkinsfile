@@ -30,7 +30,7 @@ pipeline {
         PROD_NS = 'production'
 
         JENKINS_VOLUME = 'jenkins_home'
-        ZAP_VOLUME_SUBPATH = 'workspace/bni-revive/zap-reports'
+        ZAP_VOLUME_SUBPATH = 'workspace/bni-revive'
     }
 
     stages {
@@ -331,87 +331,88 @@ pipeline {
         // 9. DAST - OWASP ZAP BASELINE
         // ==========================================
 
-        stage('DAST - OWASP ZAP Baseline') {
-            steps {
-                sh '''
+
+stage('DAST - OWASP ZAP Baseline') {
+    steps {
+        sh '''
+            set -eu
+
+            echo "=== Prepare ZAP Reports ==="
+
+            rm -f "$WORKSPACE/zap-report.html"
+            rm -f "$WORKSPACE/zap-report.json"
+
+            echo "=== Verify ZAP Report Permission ==="
+
+            docker run --rm \
+                --user "$(id -u):$(id -g)" \
+                --mount type=volume,src="$JENKINS_VOLUME",dst=/zap/wrk,volume-subpath="$ZAP_VOLUME_SUBPATH" \
+                --entrypoint sh \
+                ghcr.io/zaproxy/zaproxy:stable \
+                -c '
                     set -eu
+                    id
+                    ls -ldn /zap/wrk
+                    touch /zap/wrk/permission-test
+                    rm /zap/wrk/permission-test
+                    echo "ZAP WORKSPACE WRITABLE"
+                '
 
-                    ZAP_REPORT_DIR="${WORKSPACE}/zap-reports"
+            echo "=== Get Staging Target ==="
 
-                    echo "=== Prepare ZAP Report Directory ==="
+            MINIKUBE_IP=$(kubectl get nodes \
+                -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
 
-                    rm -rf "$ZAP_REPORT_DIR"
-                    install -d -m 0770 "$ZAP_REPORT_DIR"
+            NODE_PORT=$(kubectl get svc "$APP-service" \
+                -n "$STAGING_NS" \
+                -o jsonpath='{.spec.ports[0].nodePort}')
 
-                    echo "=== Verify ZAP Report Permission ==="
+            if [ -z "$MINIKUBE_IP" ] || [ -z "$NODE_PORT" ]; then
+                echo "ERROR: Cannot determine Staging target."
+                exit 1
+            fi
 
-                    docker run --rm \
-                        --user "$(id -u):$(id -g)" \
-                        --mount type=volume,src="$JENKINS_VOLUME",dst=/zap/wrk,volume-subpath="$ZAP_VOLUME_SUBPATH" \
-                        --entrypoint sh \
-                        ghcr.io/zaproxy/zaproxy:stable \
-                        -c '
-                            set -eu
-                            id
-                            ls -ldn /zap/wrk
-                            touch /zap/wrk/permission-test
-                            rm /zap/wrk/permission-test
-                            echo "ZAP REPORT DIRECTORY WRITABLE"
-                        '
+            TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
 
-                    echo "=== Get Staging Target ==="
+            echo "Target: $TARGET_URL"
 
-                    MINIKUBE_IP=$(kubectl get nodes \
-                        -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+            echo "=== Run OWASP ZAP Baseline ==="
 
-                    NODE_PORT=$(kubectl get svc "$APP-service" \
-                        -n "$STAGING_NS" \
-                        -o jsonpath='{.spec.ports[0].nodePort}')
+            docker run --rm \
+                --network minikube \
+                --user "$(id -u):$(id -g)" \
+                --mount type=volume,src="$JENKINS_VOLUME",dst=/zap/wrk,volume-subpath="$ZAP_VOLUME_SUBPATH" \
+                --env HOME=/tmp \
+                ghcr.io/zaproxy/zaproxy:stable \
+                zap-baseline.py \
+                    -t "$TARGET_URL" \
+                    -m 3 \
+                    -T 10 \
+                    -I \
+                    -r zap-report.html \
+                    -J zap-report.json
 
-                    if [ -z "$MINIKUBE_IP" ] || [ -z "$NODE_PORT" ]; then
-                        echo "ERROR: Cannot determine Staging target."
-                        exit 1
-                    fi
+            echo "=== Verify ZAP Reports ==="
 
-                    TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
+            test -s "$WORKSPACE/zap-report.html"
+            test -s "$WORKSPACE/zap-report.json"
 
-                    echo "Target: $TARGET_URL"
+            ls -lh "$WORKSPACE"/zap-report.*
 
-                    echo "=== Run OWASP ZAP Baseline ==="
+            echo "ZAP reports generated successfully."
+        '''
+    }
 
-                    docker run --rm \
-                        --network minikube \
-                        --user "$(id -u):$(id -g)" \
-                        --mount type=volume,src="$JENKINS_VOLUME",dst=/zap/wrk,volume-subpath="$ZAP_VOLUME_SUBPATH" \
-                        --env HOME=/tmp \
-                        ghcr.io/zaproxy/zaproxy:stable \
-                        zap-baseline.py \
-                            -t "$TARGET_URL" \
-                            -m 3 \
-                            -T 10 \
-                            -I \
-                            -r zap-report.html \
-                            -J zap-report.json
-
-                    echo "=== Verify ZAP Reports ==="
-
-                    test -s "$ZAP_REPORT_DIR/zap-report.html"
-                    test -s "$ZAP_REPORT_DIR/zap-report.json"
-
-                    echo "ZAP reports generated successfully."
-                '''
-            }
-
-            post {
-                always {
-                    archiveArtifacts(
-                        artifacts: 'zap-reports/**',
-                        allowEmptyArchive: true,
-                        fingerprint: true
-                    )
-                }
-            }
+    post {
+        always {
+            archiveArtifacts(
+                artifacts: 'zap-report.html,zap-report.json',
+                allowEmptyArchive: true,
+                fingerprint: true
+            )
         }
+    }
+}
 
         // ==========================================
         // 10. CHANGE MANAGEMENT APPROVAL
