@@ -24,15 +24,11 @@ pipeline {
 
     environment {
         IMAGE       = 'bni-revive'
-        TAG         = ''
-        GIT_SHA     = ''
         APP         = 'bni-revive'
 
         STAGING_NS  = "${params.STAGING_NS}"
         PROD_NS     = 'production'
 
-        // Jenkins named volume dan workspace subpath.
-        // Sesuaikan jika nama Jenkins job berubah.
         JENKINS_VOLUME       = 'jenkins_home'
         ZAP_VOLUME_SUBPATH   = 'workspace/bni-revive/zap-reports'
 
@@ -40,32 +36,30 @@ pipeline {
         PROD_PREVIOUS_REVISION  = ''
     }
 
-    stages {
+    stage('Checkout Source Code') {
+        steps {
+            checkout scm
 
-        stage('Checkout Source Code') {
-            steps {
-                checkout scm
+            script {
+                def commitSha = sh(
+                    script: 'git rev-parse --short=12 HEAD',
+                    returnStdout: true
+                ).trim()
 
-                script {
-                    def commitSha = sh(
-                        script: 'git rev-parse --short=12 HEAD',
-                        returnStdout: true
-                    ).trim()
-
-                    if (!commitSha) {
-                        error('Failed to retrieve Git commit SHA')
-                    }
-
-                    def imageTag = "${commitSha}-${env.BUILD_NUMBER}"
-
-                    env.GIT_SHA = commitSha
-                    env.TAG = imageTag
-
-                    echo "Git SHA   : ${commitSha}"
-                    echo "Image Tag : ${imageTag}"
+                if (!commitSha) {
+                    error('Failed to retrieve Git commit SHA')
                 }
+
+                def imageTag = "${commitSha}-${env.BUILD_NUMBER}"
+
+                env.GIT_SHA = commitSha
+                env.TAG = imageTag
+
+                echo "Git SHA   : ${env.GIT_SHA}"
+                echo "Image Tag : ${env.TAG}"
             }
         }
+    }
 
         stage('Validate Environment') {
             steps {
@@ -104,7 +98,6 @@ pipeline {
                 }
             }
         }
-
 
         stage('Build Docker Image') {
             steps {
