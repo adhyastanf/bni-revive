@@ -23,43 +23,50 @@ pipeline {
     }
 
     environment {
-        IMAGE       = 'bni-revive'
-        APP         = 'bni-revive'
+        IMAGE = 'bni-revive'
+        APP = 'bni-revive'
 
-        STAGING_NS  = "${params.STAGING_NS}"
-        PROD_NS     = 'production'
+        STAGING_NS = "${params.STAGING_NS}"
+        PROD_NS = 'production'
 
-        JENKINS_VOLUME       = 'jenkins_home'
-        ZAP_VOLUME_SUBPATH   = 'workspace/bni-revive/zap-reports'
-
-        PROD_DEPLOYMENT_EXISTED = 'false'
-        PROD_PREVIOUS_REVISION  = ''
+        JENKINS_VOLUME = 'jenkins_home'
+        ZAP_VOLUME_SUBPATH = 'workspace/bni-revive/zap-reports'
     }
 
-    stage('Checkout Source Code') {
-        steps {
-            checkout scm
+    stages {
 
-            script {
-                def commitSha = sh(
-                    script: 'git rev-parse --short=12 HEAD',
-                    returnStdout: true
-                ).trim()
+        // ==========================================
+        // 1. CHECKOUT SOURCE CODE
+        // ==========================================
 
-                if (!commitSha) {
-                    error('Failed to retrieve Git commit SHA')
+        stage('Checkout Source Code') {
+            steps {
+                checkout scm
+
+                script {
+                    def commitSha = sh(
+                        script: 'git rev-parse --short=12 HEAD',
+                        returnStdout: true
+                    ).trim()
+
+                    if (!commitSha) {
+                        error('Failed to retrieve Git commit SHA')
+                    }
+
+                    def imageTag = "${commitSha}-${env.BUILD_NUMBER}"
+
+                    env.GIT_SHA = commitSha
+                    env.TAG = imageTag
+
+                    echo "Git SHA   : ${env.GIT_SHA}"
+                    echo "Image Tag : ${env.TAG}"
                 }
-
-                def imageTag = "${commitSha}-${env.BUILD_NUMBER}"
-
-                env.GIT_SHA = commitSha
-                env.TAG = imageTag
-
-                echo "Git SHA   : ${env.GIT_SHA}"
-                echo "Image Tag : ${env.TAG}"
             }
         }
-    }
+
+        // ==========================================
+        // 2. VALIDATE ENVIRONMENT
+        // ==========================================
 
         stage('Validate Environment') {
             steps {
@@ -84,6 +91,10 @@ pipeline {
             }
         }
 
+        // ==========================================
+        // 3. UNIT TEST
+        // ==========================================
+
         stage('Unit Test') {
             steps {
                 sh './mvnw -B test'
@@ -98,6 +109,79 @@ pipeline {
                 }
             }
         }
+
+        // ==========================================
+        // 4. TRIVY SOURCE & SECRET SCAN
+        // ==========================================
+
+        stage('Scan Source & Config') {
+            steps {
+                sh '''
+                    set +e
+
+                    echo "=== Trivy Source & Misconfiguration Scan ==="
+
+                    trivy fs \
+                        --scanners vuln,misconfig \
+                        --severity HIGH,CRITICAL \
+                        --exit-code 1 \
+                        --format table \
+                        --output trivy-source.txt \
+                        .
+
+                    SOURCE_STATUS=$?
+
+                    echo "=== Source Findings ==="
+
+                    if [ -f trivy-source.txt ]; then
+                        cat trivy-source.txt
+                    fi
+
+                    echo "=== Trivy Secret Scan ==="
+
+                    trivy fs \
+                        --scanners secret \
+                        --exit-code 1 \
+                        --format table \
+                        --output trivy-secrets.txt \
+                        .
+
+                    SECRET_STATUS=$?
+
+                    echo "=== Secret Findings ==="
+
+                    if [ -f trivy-secrets.txt ]; then
+                        cat trivy-secrets.txt
+                    fi
+
+                    echo "=== Security Scan Summary ==="
+
+                    echo "Source Scan Exit Code: $SOURCE_STATUS"
+                    echo "Secret Scan Exit Code: $SECRET_STATUS"
+
+                    if [ "$SOURCE_STATUS" -ne 0 ] || [ "$SECRET_STATUS" -ne 0 ]; then
+                        echo "SECURITY GATE FAILED"
+                        exit 1
+                    fi
+
+                    echo "SECURITY GATE PASSED"
+                '''
+            }
+
+            post {
+                always {
+                    archiveArtifacts(
+                        artifacts: 'trivy-source.txt,trivy-secrets.txt',
+                        allowEmptyArchive: true,
+                        fingerprint: true
+                    )
+                }
+            }
+        }
+
+        // ==========================================
+        // 5. BUILD DOCKER IMAGE
+        // ==========================================
 
         stage('Build Docker Image') {
             steps {
@@ -119,6 +203,10 @@ pipeline {
                 '''
             }
         }
+
+        // ==========================================
+        // 6. SCAN DOCKER IMAGE
+        // ==========================================
 
         stage('Scan Docker Image') {
             steps {
@@ -149,6 +237,10 @@ pipeline {
             }
         }
 
+        // ==========================================
+        // 7. LOAD IMAGE TO MINIKUBE
+        // ==========================================
+
         stage('Load Image ke Minikube') {
             steps {
                 sh '''
@@ -175,6 +267,10 @@ pipeline {
                 '''
             }
         }
+
+        // ==========================================
+        // 8. DEPLOY TO STAGING
+        // ==========================================
 
         stage('Deploy to Staging') {
             steps {
@@ -230,6 +326,10 @@ pipeline {
                 '''
             }
         }
+
+        // ==========================================
+        // 9. DAST - OWASP ZAP BASELINE
+        // ==========================================
 
         stage('DAST - OWASP ZAP Baseline') {
             steps {
@@ -313,6 +413,10 @@ pipeline {
             }
         }
 
+        // ==========================================
+        // 10. CHANGE MANAGEMENT APPROVAL
+        // ==========================================
+
         stage('Change Management Approval') {
             steps {
                 timeout(time: 30, unit: 'MINUTES') {
@@ -334,30 +438,39 @@ pipeline {
             }
         }
 
+        // ==========================================
+        // 11. DEPLOY & VERIFY PRODUCTION
+        // ==========================================
+
         stage('Deploy & Verify Production') {
             steps {
                 script {
 
-                    // Simpan revision deployment sebelum perubahan.
-                    env.PROD_DEPLOYMENT_EXISTED = (
+                    // Simpan status deployment sebelumnya.
+                    def prodDeploymentExisted = (
                         sh(
-                            script: """
+                            script: '''
                                 kubectl get deployment "$APP" \
                                     -n "$PROD_NS" >/dev/null 2>&1
-                            """,
+                            ''',
                             returnStatus: true
                         ) == 0
-                    ) ? 'true' : 'false'
+                    )
 
-                    if (env.PROD_DEPLOYMENT_EXISTED == 'true') {
-                        env.PROD_PREVIOUS_REVISION = sh(
-                            script: """
+                    // Simpan revision sebelumnya untuk rollback.
+                    def previousRevision = ''
+
+                    if (prodDeploymentExisted) {
+                        previousRevision = sh(
+                            script: '''
                                 kubectl get deployment "$APP" \
                                     -n "$PROD_NS" \
-                                    -o jsonpath='{.metadata.annotations.deployment\\\\.kubernetes\\\\.io/revision}'
-                            """,
+                                    -o jsonpath='{.metadata.annotations.deployment\\.kubernetes\\.io/revision}'
+                            ''',
                             returnStdout: true
                         ).trim()
+
+                        echo "Previous Production Revision: ${previousRevision}"
                     }
 
                     try {
@@ -415,17 +528,14 @@ pipeline {
 
                         echo "Production deployment or verification failed."
 
-                        if (
-                            env.PROD_DEPLOYMENT_EXISTED == 'true' &&
-                            env.PROD_PREVIOUS_REVISION?.trim()
-                        ) {
+                        if (prodDeploymentExisted && previousRevision) {
 
-                            echo "Rolling back to revision ${env.PROD_PREVIOUS_REVISION}"
+                            echo "Rolling back to revision ${previousRevision}"
 
                             sh """
                                 kubectl rollout undo deployment/"$APP" \
                                     -n "$PROD_NS" \
-                                    --to-revision=${env.PROD_PREVIOUS_REVISION}
+                                    --to-revision=${previousRevision}
 
                                 kubectl rollout status deployment/"$APP" \
                                     -n "$PROD_NS" \
@@ -450,11 +560,16 @@ pipeline {
         }
     }
 
+    // ==========================================
+    // PIPELINE POST ACTIONS
+    // ==========================================
+
     post {
         always {
             echo '=== Pipeline Finished ==='
 
             echo "Image: ${env.IMAGE}:${env.TAG}"
+            echo "Git SHA: ${env.GIT_SHA}"
             echo "Staging Namespace: ${env.STAGING_NS}"
             echo "Production Namespace: ${env.PROD_NS}"
         }
