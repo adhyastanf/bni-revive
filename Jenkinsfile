@@ -110,7 +110,35 @@ pipeline {
         }
 
         // ==========================================
-        // 4. TRIVY SOURCE & SECRET SCAN
+        // 4. SONARQUBE ANALYSIS (SAST & CODE QUALITY)
+        // ==========================================
+
+        stage('SonarQube Analysis') {
+            steps {
+                withSonarQubeEnv('SonarQube') {
+                    sh '''
+                        ./mvnw -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+                            -Dsonar.projectKey="$APP" \
+                            -Dsonar.projectName="$APP"
+                    '''
+                }
+            }
+        }
+
+        // ==========================================
+        // 5. SONARQUBE QUALITY GATE
+        // ==========================================
+
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+
+        // ==========================================
+        // 6. TRIVY SOURCE & SECRET SCAN
         // ==========================================
 
         stage('Scan Source & Config') {
@@ -179,7 +207,7 @@ pipeline {
         }
 
         // ==========================================
-        // 5. BUILD DOCKER IMAGE
+        // 7. BUILD DOCKER IMAGE
         // ==========================================
 
         stage('Build Docker Image') {
@@ -204,7 +232,7 @@ pipeline {
         }
 
         // ==========================================
-        // 6. SCAN DOCKER IMAGE
+        // 8. SCAN DOCKER IMAGE
         // ==========================================
 
         stage('Scan Docker Image') {
@@ -237,7 +265,7 @@ pipeline {
         }
 
         // ==========================================
-        // 7. LOAD IMAGE TO MINIKUBE
+        // 9. LOAD IMAGE TO MINIKUBE
         // ==========================================
 
         stage('Load Image ke Minikube') {
@@ -268,7 +296,7 @@ pipeline {
         }
 
         // ==========================================
-        // 8. DEPLOY TO STAGING
+        // 10. DEPLOY TO STAGING
         // ==========================================
 
         stage('Deploy to Staging') {
@@ -327,7 +355,7 @@ pipeline {
         }
 
         // ==========================================
-        // 9. DAST - OWASP ZAP API SCAN
+        // 11. DAST - OWASP ZAP API SCAN
         // ==========================================
 
         stage('DAST - OWASP ZAP API Scan') {
@@ -420,7 +448,7 @@ pipeline {
         }
 
         // ==========================================
-        // 10. CHANGE MANAGEMENT APPROVAL
+        // 12. CHANGE MANAGEMENT APPROVAL
         // ==========================================
 
         stage('Change Management Approval') {
@@ -430,7 +458,7 @@ pipeline {
                         def approval = input(
                             id: 'ProdApproval',
                             message: """
-Review Jenkins build artifacts:
+Review Jenkins build artifacts & SonarQube Dashboard:
 - trivy-source.txt
 - trivy-secrets.txt
 - trivy-image.txt
@@ -452,7 +480,7 @@ Pilih tindakan untuk tahap selanjutnya:
                                 booleanParam(
                                     name: 'CONFIRM_CHECKLIST',
                                     defaultValue: false,
-                                    description: 'Checklist: Saya sudah mereview semua hasil scan (Trivy & OWASP ZAP) dan menyetujui aksi di atas'
+                                    description: 'Checklist: Saya sudah mereview semua hasil scan (SonarQube, Trivy & OWASP ZAP) dan menyetujui aksi di atas'
                                 )
                             ]
                         )
@@ -472,7 +500,7 @@ Pilih tindakan untuk tahap selanjutnya:
         }
 
         // ==========================================
-        // 11. DEPLOY & VERIFY PRODUCTION
+        // 13. DEPLOY & VERIFY PRODUCTION
         // ==========================================
 
         stage('Deploy & Verify Production') {
