@@ -1,4 +1,3 @@
-
 pipeline {
     agent any
 
@@ -328,97 +327,97 @@ pipeline {
         }
 
         // ==========================================
-                // 9. DAST - OWASP ZAP API SCAN
-                // ==========================================
+        // 9. DAST - OWASP ZAP API SCAN
+        // ==========================================
 
-                stage('DAST - OWASP ZAP API Scan') {
-                    steps {
-                        withCredentials([
-                            usernamePassword(
-                                credentialsId: 'bni-revive-api-login',
-                                usernameVariable: 'API_USER',
-                                passwordVariable: 'API_PASS'
-                            )
-                        ]) {
-                            sh '''
-                                set -eu
+        stage('DAST - OWASP ZAP API Scan') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'bni-revive-api-login',
+                        usernameVariable: 'API_USER',
+                        passwordVariable: 'API_PASS'
+                    )
+                ]) {
+                    sh '''
+                        set -eu
 
-                                echo "=== Prepare ZAP Reports ==="
-                                rm -f "$WORKSPACE/zap-report.html" "$WORKSPACE/zap-report.json"
+                        echo "=== Prepare ZAP Reports ==="
+                        rm -f "$WORKSPACE/zap-report.html" "$WORKSPACE/zap-report.json"
 
-                                echo "=== Get Staging Target ==="
-                                MINIKUBE_IP=$(kubectl get nodes \
-                                    -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+                        echo "=== Get Staging Target ==="
+                        MINIKUBE_IP=$(kubectl get nodes \
+                            -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
 
-                                NODE_PORT=$(kubectl get svc "$APP-service" \
-                                    -n "$STAGING_NS" \
-                                    -o jsonpath='{.spec.ports[0].nodePort}')
+                        NODE_PORT=$(kubectl get svc "$APP-service" \
+                            -n "$STAGING_NS" \
+                            -o jsonpath='{.spec.ports[0].nodePort}')
 
-                                TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
-                                OPENAPI_URL="${TARGET_URL}/v3/api-docs"
-                                LOGIN_URL="${TARGET_URL}/api/auth/login"
+                        TARGET_URL="http://${MINIKUBE_IP}:${NODE_PORT}"
+                        OPENAPI_URL="${TARGET_URL}/v3/api-docs"
+                        LOGIN_URL="${TARGET_URL}/api/auth/login"
 
-                                echo "Target  : $TARGET_URL"
-                                echo "OpenAPI : $OPENAPI_URL"
+                        echo "Target  : $TARGET_URL"
+                        echo "OpenAPI : $OPENAPI_URL"
 
-                                echo "=== Fetch Fresh JWT Token ==="
-                                set +x
-                                LOGIN_RESP=$(docker run --rm --network minikube curlimages/curl:latest \
-                                    -fsS -X POST "$LOGIN_URL" \
-                                    -H "Content-Type: application/json" \
-                                    -d "{\\"username\\":\\"${API_USER}\\",\\"password\\":\\"${API_PASS}\\"}")
+                        echo "=== Fetch Fresh JWT Token ==="
+                        set +x
+                        LOGIN_RESP=$(docker run --rm --network minikube curlimages/curl:latest \
+                            -fsS -X POST "$LOGIN_URL" \
+                            -H "Content-Type: application/json" \
+                            -d "{\\"username\\":\\"${API_USER}\\",\\"password\\":\\"${API_PASS}\\"}")
 
-                                BEARER_TOKEN=$(echo "$LOGIN_RESP" | sed -n 's/.*"accessToken":"\\([^"]*\\)".*/\\1/p')
+                        BEARER_TOKEN=$(echo "$LOGIN_RESP" | sed -n 's/.*"accessToken":"\\([^"]*\\)".*/\\1/p')
 
-                                if [ -z "$BEARER_TOKEN" ]; then
-                                    set -x
-                                    echo "ERROR: Gagal mengambil Bearer token dari $LOGIN_URL"
-                                    exit 1
-                                fi
+                        if [ -z "$BEARER_TOKEN" ]; then
+                            set -x
+                            echo "ERROR: Gagal mengambil Bearer token dari $LOGIN_URL"
+                            exit 1
+                        fi
 
-                                echo "=== Test Auth ke Protected Endpoint ==="
-                                docker run --rm --network minikube curlimages/curl:latest \
-                                    -fsS -o /dev/null -w "HTTP Status /api/watchlist: %{http_code}\\n" \
-                                    -H "Authorization: Bearer ${BEARER_TOKEN}" \
-                                    "${TARGET_URL}/api/watchlist?page=0&size=20"
+                        echo "=== Test Auth ke Protected Endpoint ==="
+                        docker run --rm --network minikube curlimages/curl:latest \
+                            -fsS -o /dev/null -w "HTTP Status /api/watchlist: %{http_code}\\n" \
+                            -H "Authorization: Bearer ${BEARER_TOKEN}" \
+                            "${TARGET_URL}/api/watchlist?page=0&size=20"
 
-                                echo "=== Run OWASP ZAP API Scan ==="
-                                docker run --rm \
-                                    --network minikube \
-                                    --user "$(id -u):$(id -g)" \
-                                    --mount type=volume,src="$JENKINS_VOLUME",dst=/zap/wrk,volume-subpath="$ZAP_VOLUME_SUBPATH" \
-                                    --env HOME=/tmp \
-                                    --env ZAP_AUTH_HEADER="Authorization" \
-                                    --env ZAP_AUTH_HEADER_VALUE="Bearer ${BEARER_TOKEN}" \
-                                    --env ZAP_AUTH_HEADER_SITE="${MINIKUBE_IP}" \
-                                    ghcr.io/zaproxy/zaproxy:stable \
-                                    zap-api-scan.py \
-                                        -t "$OPENAPI_URL" \
-                                        -f openapi \
-                                        -T 10 \
-                                        -I \
-                                        -r zap-report.html \
-                                        -J zap-report.json
-                                set -x
+                        echo "=== Run OWASP ZAP API Scan ==="
+                        docker run --rm \
+                            --network minikube \
+                            --user "$(id -u):$(id -g)" \
+                            --mount type=volume,src="$JENKINS_VOLUME",dst=/zap/wrk,volume-subpath="$ZAP_VOLUME_SUBPATH" \
+                            --env HOME=/tmp \
+                            --env ZAP_AUTH_HEADER="Authorization" \
+                            --env ZAP_AUTH_HEADER_VALUE="Bearer ${BEARER_TOKEN}" \
+                            --env ZAP_AUTH_HEADER_SITE="${MINIKUBE_IP}" \
+                            ghcr.io/zaproxy/zaproxy:stable \
+                            zap-api-scan.py \
+                                -t "$OPENAPI_URL" \
+                                -f openapi \
+                                -T 10 \
+                                -I \
+                                -r zap-report.html \
+                                -J zap-report.json
+                        set -x
 
-                                echo "=== Verify ZAP Reports ==="
-                                test -s "$WORKSPACE/zap-report.html"
-                                test -s "$WORKSPACE/zap-report.json"
-                                ls -lh "$WORKSPACE"/zap-report.*
-                            '''
-                        }
-                    }
-
-                    post {
-                        always {
-                            archiveArtifacts(
-                                artifacts: 'zap-report.html,zap-report.json',
-                                allowEmptyArchive: true,
-                                fingerprint: true
-                            )
-                        }
-                    }
+                        echo "=== Verify ZAP Reports ==="
+                        test -s "$WORKSPACE/zap-report.html"
+                        test -s "$WORKSPACE/zap-report.json"
+                        ls -lh "$WORKSPACE"/zap-report.*
+                    '''
                 }
+            }
+
+            post {
+                always {
+                    archiveArtifacts(
+                        artifacts: 'zap-report.html,zap-report.json',
+                        allowEmptyArchive: true,
+                        fingerprint: true
+                    )
+                }
+            }
+        }
 
         // ==========================================
         // 10. CHANGE MANAGEMENT APPROVAL
@@ -426,21 +425,48 @@ pipeline {
 
         stage('Change Management Approval') {
             steps {
-                timeout(time: 30, unit: 'MINUTES') {
-                    input(
-                        message: """
-                        Review Jenkins build artifacts:
+                script {
+                    timeout(time: 30, unit: 'MINUTES') {
+                        def approval = input(
+                            id: 'ProdApproval',
+                            message: """
+Review Jenkins build artifacts:
+- trivy-source.txt
+- trivy-secrets.txt
+- trivy-image.txt
+- zap-report.html
+- zap-report.json
 
-                        - trivy-source.txt
-                        - trivy-secrets.txt
-                        - trivy-image.txt
-                        - zap-reports/zap-report.html
-                        - zap-reports/zap-report.json
+Pilih tindakan untuk tahap selanjutnya:
+                            """.trim(),
+                            ok: 'Konfirmasi Pilihan',
+                            parameters: [
+                                choice(
+                                    name: 'DEPLOY_ACTION',
+                                    choices: [
+                                        'SKIP_PROD - Selesai di Staging saja',
+                                        'DEPLOY_PROD - Lanjut Deploy ke Production'
+                                    ],
+                                    description: 'Pilih apakah ingin melanjutkan deployment ke Production atau berhenti di Staging'
+                                ),
+                                booleanParam(
+                                    name: 'CONFIRM_CHECKLIST',
+                                    defaultValue: false,
+                                    description: 'Checklist: Saya sudah mereview semua hasil scan (Trivy & OWASP ZAP) dan menyetujui aksi di atas'
+                                )
+                            ]
+                        )
 
-                        Approve deployment to Production namespace?
-                        """,
-                        ok: 'Approve & Deploy Production'
-                    )
+                        env.DEPLOY_ACTION = approval.DEPLOY_ACTION
+                        env.CONFIRM_CHECKLIST = approval.CONFIRM_CHECKLIST.toString()
+
+                        if (env.DEPLOY_ACTION.startsWith('DEPLOY_PROD') && !approval.CONFIRM_CHECKLIST) {
+                            error('Checklist konfirmasi wajib dicentang sebelum melanjutkan deploy ke Production!')
+                        }
+
+                        echo "Approval Decision : ${env.DEPLOY_ACTION}"
+                        echo "Checklist Checked : ${env.CONFIRM_CHECKLIST}"
+                    }
                 }
             }
         }
@@ -450,6 +476,11 @@ pipeline {
         // ==========================================
 
         stage('Deploy & Verify Production') {
+            when {
+                expression {
+                    return env.DEPLOY_ACTION?.startsWith('DEPLOY_PROD')
+                }
+            }
             steps {
                 script {
 
@@ -579,6 +610,7 @@ pipeline {
             echo "Git SHA: ${env.GIT_SHA}"
             echo "Staging Namespace: ${env.STAGING_NS}"
             echo "Production Namespace: ${env.PROD_NS}"
+            echo "Deploy Action: ${env.DEPLOY_ACTION ?: 'N/A'}"
         }
 
         success {
