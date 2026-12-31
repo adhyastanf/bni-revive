@@ -1,3 +1,4 @@
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -12,20 +13,52 @@ spec:
       labels:
         app: bni-revive
     spec:
+      # Pod-level security context
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+
       containers:
         - name: bni-revive
           image: IMAGE_PLACEHOLDER
-          imagePullPolicy: Never      # image dikirim langsung ke node minikube
+          imagePullPolicy: Never
+
+          # Container-level security context
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+
           ports:
             - containerPort: 8080
+
           envFrom:
             - configMapRef:
                 name: bni-revive-config
             - secretRef:
                 name: bni-revive-secret
-                optional: true        # aman walau Secret-nya belum dibuat
-          readinessProbe:             # pod dianggap siap kalau port udah kebuka
+                optional: true
+
+          # Writable temporary directory
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+          readinessProbe:
             tcpSocket:
               port: 8080
             initialDelaySeconds: 10
             periodSeconds: 5
+
+      volumes:
+        - name: tmp
+          emptyDir: {}
