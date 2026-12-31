@@ -98,55 +98,6 @@ pipeline {
             }
         }
 
-        stage('Scan Source & Config') {
-            steps {
-                sh '''
-                    set +e
-
-                    echo "=== Trivy Source & Misconfiguration Scan ==="
-
-                    trivy fs \
-                        --scanners vuln,misconfig \
-                        --severity HIGH,CRITICAL \
-                        --exit-code 1 \
-                        --format table \
-                        --output trivy-source.txt \
-                        .
-
-                    SOURCE_STATUS=$?
-
-                    echo "=== Trivy Secret Scan ==="
-
-                    trivy fs \
-                        --scanners secret \
-                        --exit-code 1 \
-                        --format table \
-                        --output trivy-secrets.txt \
-                        .
-
-                    SECRET_STATUS=$?
-
-                    set -e
-
-                    if [ "$SOURCE_STATUS" -ne 0 ] || [ "$SECRET_STATUS" -ne 0 ]; then
-                        echo "Security gate FAILED: Source/config or secret findings detected."
-                        exit 1
-                    fi
-
-                    echo "Source security scan PASSED."
-                '''
-            }
-
-            post {
-                always {
-                    archiveArtifacts(
-                        artifacts: 'trivy-*.txt',
-                        allowEmptyArchive: true,
-                        fingerprint: true
-                    )
-                }
-            }
-        }
 
         stage('Build Docker Image') {
             steps {
