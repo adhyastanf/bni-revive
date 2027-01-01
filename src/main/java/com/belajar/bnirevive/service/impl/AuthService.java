@@ -20,16 +20,15 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 
 @Service
 @RequiredArgsConstructor
 @Log4j2
 public class AuthService {
-    private static final ZoneId ZONE = ZoneId.of("Asia/Jakarta");
-
+    private final Clock clock;
     private final EmployeeRepository employeeRepository;
     private final MerchantRepository merchantRepository;
     private final PasswordEncoder passwordEncoder;
@@ -134,6 +133,6 @@ public class AuthService {
     }
 
     private LocalDateTime expiresAt(JwtService.IssuedToken token) {
-        return LocalDateTime.ofInstant(Instant.ofEpochSecond(token.expiresAtEpochSecond()), ZONE);
+        return LocalDateTime.ofInstant(Instant.ofEpochSecond(token.expiresAtEpochSecond()), clock.getZone());
     }
 }

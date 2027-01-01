@@ -13,5 +13,6 @@ WORKDIR /app
 RUN useradd --system --uid 10001 app
 COPY --from=build /app.jar app.jar
 USER 10001
+ENV TZ=Asia/Jakarta
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENTRYPOINT ["java", "-Duser.timezone=Asia/Jakarta", "-jar", "app.jar"]

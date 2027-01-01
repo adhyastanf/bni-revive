@@ -18,16 +18,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 @Log4j2
 public class SimulationService {
-    private static final ZoneId ZONE = ZoneId.of("Asia/Jakarta");
-
+    private final Clock clock;
     private final MerchantRepository merchantRepository;
     private final QrisTransactionRepository transactionRepository;
     private final AuthorizationService authorizationService;
@@ -83,7 +82,7 @@ public class SimulationService {
         transaction.setTransactionRef("SIM-" + UUID.randomUUID().toString().replace("-", "").toUpperCase());
         transaction.setTransactionAmount(amount);
         transaction.setTransactionStatus(normalizedStatus);
-        transaction.setTransactionAt(transactionAt != null ? transactionAt : LocalDateTime.now(ZONE));
+        transaction.setTransactionAt(transactionAt != null ? transactionAt : LocalDateTime.now(clock));
         transaction.setChannel("SIMULATION");
         QrisTransaction saved = transactionRepository.save(transaction);
 

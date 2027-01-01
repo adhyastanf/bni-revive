@@ -5,13 +5,10 @@ import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 
 @Component
 public class StatusCalculator {
-
-    private static final ZoneId ZONE = ZoneId.of("Asia/Jakarta");
 
     private static final long AT_RISK_MIN_DAYS   = 30;
     private static final long INACTIVE_MIN_DAYS  = 60;
@@ -23,8 +20,8 @@ public class StatusCalculator {
             return new StatusResult(MerchantStatus.NEVER_ACTIVE, 0L);
         }
 
-        LocalDate today = now.atZone(ZONE).toLocalDate();
-        LocalDate lastDate = lastSuccessAt.atZone(ZONE).toLocalDate();
+        LocalDate today = now.toLocalDate();
+        LocalDate lastDate = lastSuccessAt.toLocalDate();
 
         // BR-02: transaksi di masa depan di-clamp ke 0 hari
         long inactiveDays = ChronoUnit.DAYS.between(lastDate, today);

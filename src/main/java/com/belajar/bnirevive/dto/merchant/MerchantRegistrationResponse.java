@@ -3,7 +3,7 @@ package com.belajar.bnirevive.dto.merchant;
 import com.belajar.bnirevive.entity.Merchant;
 import com.belajar.bnirevive.entity.MerchantStatus;
 
-import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 public record MerchantRegistrationResponse(
         Long merchantId,
@@ -12,7 +12,7 @@ public record MerchantRegistrationResponse(
         Long branchId,
         Long categoryId,
         MerchantStatus merchantStatus,
-        LocalDate registeredAt,
+        LocalDateTime registeredAt,
         String username
 ) {
     public static MerchantRegistrationResponse from(Merchant merchant) {

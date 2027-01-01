@@ -5,7 +5,7 @@
 
 ## Konvensi umum
 
-- Prefix `/api`. JSON, tanggal ISO string.
+- Prefix `/api`. JSON. Format tanggal/waktu seragam: `LocalDateTime` → `yyyy-MM-dd'T'HH:mm:ss` (tanpa pecahan detik), `LocalDate` → `yyyy-MM-dd`.
 - Pagination: `page ≥ 0`, `1 ≤ size ≤ 100` (clamp). Response list = `Page<...>`.
 - Error code:
 
@@ -14,7 +14,7 @@
 | `400` | Validasi payload, enum invalid, `notes` kosong saat `CANCELLED`, `followUpAt` masa lalu, `inactiveReason` kosong saat `CONTACTED` / `COMPLETED`, password < 8 karakter |
 | `403` | Otorisasi: role tidak boleh, beda cabang, bukan miliknya                                                                                                               |
 | `404` | Resource tidak ditemukan                                                                                                                                               |
-| `409` | Transisi tidak valid, status terminal, follow-up aktif ganda, job sedang berjalan, `merchantCode` / `username` duplikat                                                |
+| `409` | Transisi tidak valid, status terminal, follow-up aktif ganda, job sedang berjalan, `username` duplikat                                                               |
 
 - `401` untuk token tidak ada / tidak valid, refresh token tidak valid, dan login gagal.
 - Seluruh error memakai format seragam `{ status, message, errors?, path }`; `message` berisi pesan error yang aman ditampilkan ke pengguna, dan validasi menambahkan `errors: [{field, message}]`. Jangan memakai field `detail`. Error `500` selalu generik untuk klien.
@@ -150,12 +150,13 @@ Otorisasi (BR-06):
 | ------ | ------------------------- | --------------------------------------- |
 | `POST` | `/api/merchants/register` | **Publik.** Registrasi mandiri merchant |
 
-Payload: `merchantName` (wajib), `merchantCode` (atau auto-generate), `branchId`, `categoryId`, `address` (opsional), `phone` (opsional), `username`, `password` (min 8 karakter).
+Payload: `merchantName` (wajib), `branchId`, `categoryId`, `address` (opsional), `phone` (opsional), `username`, `password` (min 8 karakter).
 
-- `merchantCode` unik, `username` unik → `409` jika duplikat.
+- `merchantCode` selalu di-generate sistem dari sequence `SEQ_MERCHANT_CODE` dengan format `MRC-000001`; field `merchantCode` tidak ada di request.
+- `username` unik → `409` jika duplikat.
 - `branchId` / `categoryId` harus valid.
 - Password disimpan BCrypt hash.
-- Nilai awal: `merchant_status=NEVER_ACTIVE`, `current_cycle_number=0`, `last_success_transaction_at=NULL`, `assigned_employee_id=NULL`, `created_at` / `updated_at=now`, `registered_at=today` (Asia/Jakarta), `is_active=true`.
+- Nilai awal: `merchant_status=NEVER_ACTIVE`, `current_cycle_number=0`, `last_success_transaction_at=NULL`, `assigned_employee_id=NULL`, `created_at` / `updated_at=now`, `registered_at=now` (Asia/Jakarta), `is_active=true`.
 - Response: data merchant (tanpa `password_hash`) + `merchantId`.
 
 ## F8 — Portal Merchant (🟡 source implemented; schema / acceptance validation pending)

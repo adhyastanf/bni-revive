@@ -6,7 +6,6 @@ import jakarta.validation.constraints.Size;
 
 public record MerchantRegistrationRequest(
         @NotBlank @Size(max = 100) String merchantName,
-        @Size(max = 30) String merchantCode,
         @NotNull Long branchId,
         @NotNull Long categoryId,
         @Size(max = 255) String address,

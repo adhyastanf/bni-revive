@@ -18,7 +18,10 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -33,6 +36,9 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class DormancyJobServiceTest {
+
+    @Mock
+    private Clock clock;
 
     @Mock
     private JobLogRepository jobLogRepository;
@@ -58,6 +64,8 @@ class DormancyJobServiceTest {
     void setUp() {
         jobLog = new JobLog();
         jobLog.setId(7L);
+        org.mockito.Mockito.lenient().when(clock.instant()).thenReturn(Instant.parse("2026-01-12T03:00:00Z"));
+        org.mockito.Mockito.lenient().when(clock.getZone()).thenReturn(ZoneId.of("Asia/Jakarta"));
     }
 
     @Test

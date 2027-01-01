@@ -19,7 +19,10 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
@@ -42,6 +45,9 @@ class SimulationServiceTest {
     private static final LocalDateTime OLDER = LocalDateTime.of(2026, 1, 9, 10, 0);
 
     @Mock
+    private Clock clock;
+
+    @Mock
     private MerchantRepository merchantRepository;
 
     @Mock
@@ -60,7 +66,13 @@ class SimulationServiceTest {
         merchant = new Merchant();
         merchant.setMerchantId(MERCHANT_ID);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
-                new MerchantPrincipal(MERCHANT_ID, "merchant", "MRC-001"), null, List.of()));
+                new MerchantPrincipal(MERCHANT_ID, "merchant", "MRC-000001"), null, List.of()));
+        org.mockito.Mockito.lenient()
+                .when(clock.instant())
+                .thenReturn(Instant.parse("2026-01-12T03:00:00Z"));
+        org.mockito.Mockito.lenient()
+                .when(clock.getZone())
+                .thenReturn(ZoneId.of("Asia/Jakarta"));
         org.mockito.Mockito.lenient()
                 .when(merchantRepository.findByIdForUpdate(MERCHANT_ID))
                 .thenReturn(Optional.of(merchant));

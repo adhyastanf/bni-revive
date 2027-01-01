@@ -12,7 +12,6 @@ import org.hibernate.annotations.OnDeleteAction;
 import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.annotation.LastModifiedDate;
 
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Getter
@@ -50,7 +49,7 @@ public class Merchant {
 
     @NotNull
     @Column(name = "REGISTERED_AT", nullable = false)
-    private LocalDate registeredAt;
+    private LocalDateTime registeredAt;
 
     @Size(max = 255)
     @Column(name = "ADDRESS")

@@ -2,6 +2,7 @@ spring:
   application:
     name: mini-project
 
+
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
     username: ${SPRING_DATASOURCE_USERNAME:BNI_REVIVE}
@@ -70,3 +71,5 @@ logging:
     org.hibernate.SQL: WARN
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+server:
+  port: 8000

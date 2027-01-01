@@ -15,9 +15,9 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 
 @Service
 @RequiredArgsConstructor
@@ -25,8 +25,8 @@ import java.time.ZoneId;
 public class DormancyJobService {
 
     private static final String JOB_NAME = "DAILY_DORMANCY_CHECK";
-    private static final ZoneId ZONE = ZoneId.of("Asia/Jakarta");
 
+    private final Clock clock;
     private final JobLogRepository jobLogRepository;
     private final JobLockRepository jobLockRepository;
     private final MerchantRepository merchantRepository;
@@ -53,8 +53,9 @@ public class DormancyJobService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean checkMerchant(MerchantLastSuccessProjection m, JobLog jobLog) {
+        LocalDateTime now = now();
         StatusCalculator.StatusResult result =
-                statusCalculator.calculate(m.getLastSuccessAt(), now());
+                statusCalculator.calculate(m.getLastSuccessAt(), now);
 
         if (result.status().equals(m.getMerchantStatus())) {
             return false;
@@ -71,7 +72,7 @@ public class DormancyJobService {
 
         DormancyHistory history = new DormancyHistory();
         history.setMerchantId(merchant.getMerchantId());
-        history.setEvaluatedAt(now());
+        history.setEvaluatedAt(now);
         history.setLastTransactionAt(m.getLastSuccessAt());
         history.setInactiveDays(result.inactiveDays());
         history.setPreviousStatus(previous);
@@ -99,7 +100,7 @@ public class DormancyJobService {
     }
 
     private LocalDateTime now() {
-        return LocalDateTime.now(ZONE);
+        return LocalDateTime.now(clock);
     }
 
 

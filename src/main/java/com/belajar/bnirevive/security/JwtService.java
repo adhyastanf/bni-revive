@@ -11,7 +11,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.time.Instant;
+import java.time.Clock;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
@@ -25,6 +25,7 @@ public class JwtService {
     private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
 
     private final ObjectMapper objectMapper;
+    private final Clock clock;
 
     @Value("${app.token.secret}")
     private String secret;
@@ -114,7 +115,7 @@ public class JwtService {
             if (!MessageDigest.isEqual(expected, actual)) throw new IllegalArgumentException("Invalid JWT signature");
 
             Map<String, Object> claims = objectMapper.readValue(DECODER.decode(parts[1]), new TypeReference<>() {});
-            long now = Instant.now().getEpochSecond();
+            long now = clock.instant().getEpochSecond();
             if (!ISSUER.equals(claims.get("iss")) || !(claims.get("exp") instanceof Number exp) || exp.longValue() <= now) {
                 throw new IllegalArgumentException("Expired or invalid JWT");
             }
@@ -144,7 +145,7 @@ public class JwtService {
 
     private IssuedToken issue(Map<String, Object> claims, TokenPurpose purpose) {
         try {
-            long issuedAt = Instant.now().getEpochSecond();
+            long issuedAt = clock.instant().getEpochSecond();
             long expiresAt = issuedAt + (purpose == TokenPurpose.ACCESS
                     ? expirationSeconds : refreshExpirationSeconds);
             claims.put("purpose", purpose.name());

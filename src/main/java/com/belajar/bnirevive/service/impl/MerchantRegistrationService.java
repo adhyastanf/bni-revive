@@ -17,17 +17,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.util.UUID;
+import java.time.Clock;
+import java.time.LocalDateTime;
 
 @Service
 @RequiredArgsConstructor
 @Log4j2
 public class MerchantRegistrationService {
-    private static final ZoneId ZONE = ZoneId.of("Asia/Jakarta");
-
+    private final Clock clock;
     private final MerchantRepository merchantRepository;
+    private final MerchantCodeGenerator merchantCodeGenerator;
     private final BranchRepository branchRepository;
     private final MerchantCategoryRepository categoryRepository;
     private final PasswordEncoder passwordEncoder;
@@ -39,24 +38,19 @@ public class MerchantRegistrationService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Username sudah digunakan");
         }
 
-        String merchantCode = request.merchantCode() == null || request.merchantCode().isBlank()
-                ? generatedMerchantCode()
-                : request.merchantCode().trim();
-        if (merchantRepository.existsByMerchantCode(merchantCode)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Merchant code sudah digunakan");
-        }
-
         Branch branch = branchRepository.findById(request.branchId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Branch tidak ditemukan"));
         MerchantCategory category = categoryRepository.findById(request.categoryId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Category tidak ditemukan"));
+
+        String merchantCode = merchantCodeGenerator.next();
 
         Merchant merchant = new Merchant();
         merchant.setBranch(branch);
         merchant.setCategory(category);
         merchant.setMerchantCode(merchantCode);
         merchant.setMerchantName(request.merchantName().trim());
-        merchant.setRegisteredAt(LocalDate.now(ZONE));
+        merchant.setRegisteredAt(LocalDateTime.now(clock));
         merchant.setAddress(blankToNull(request.address()));
         merchant.setPhone(blankToNull(request.phone()));
         merchant.setMerchantStatus(MerchantStatus.NEVER_ACTIVE);
@@ -71,15 +65,6 @@ public class MerchantRegistrationService {
         log.info("event=MERCHANT_REGISTERED merchant_id={} merchant_code={}",
                 saved.getMerchantId(), saved.getMerchantCode());
         return MerchantRegistrationResponse.from(saved);
-    }
-
-    private String generatedMerchantCode() {
-        String code;
-        do {
-            code = "MRC-" + UUID.randomUUID().toString().replace("-", "")
-                    .substring(0, 20).toUpperCase();
-        } while (merchantRepository.existsByMerchantCode(code));
-        return code;
     }
 
     private String blankToNull(String value) {

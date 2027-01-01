@@ -14,8 +14,8 @@ Tambahan (BR-06 / BR-11): `ROLE`, serta kolom baru di `EMPLOYEE` dan `MERCHANT`.
 | Tabel      | Kolom                                                                      | Catatan                                                                 |
 | ---------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `ROLE`     | `ROLE_ID` (PK), `ROLE_NAME`                                                | `ADMIN` / `OFFICER` / `SUPERVISOR`                                      |
-| `EMPLOYEE` | `USERNAME` (unique), `PASSWORD_HASH` (BCrypt), `ROLE_ID` (FK), `IS_ACTIVE` | `BRANCH_ID` **nullable** (ADMIN = semua cabang). `EMPLOYEE_CODE` unique |
-| `MERCHANT` | `USERNAME` (unique), `PASSWORD_HASH` (BCrypt), `IS_ACTIVE`                 | Untuk login portal merchant                                             |
+| `EMPLOYEE` | `USERNAME` (unique), `PASSWORD_HASH` (BCrypt), `ROLE_ID` (FK), `IS_ACTIVE` | `BRANCH_ID` **nullable** (ADMIN = semua cabang). `EMPLOYEE_CODE` unique + `CK_EMPLOYEE_CODE_FORMAT`: `^(ADM\|OFF\|SUP\|EMP)-[0-9]{3}$` |
+| `MERCHANT` | `USERNAME` (unique), `PASSWORD_HASH` (BCrypt), `IS_ACTIVE`                 | Untuk login portal merchant. `MERCHANT_CODE` unique, di-generate dari `SEQ_MERCHANT_CODE` dengan format `MRC-000001` |
 
 `MERCHANT` sebagai role/authority **tidak** ada di tabel `ROLE`; lihat open issue di `06-ROADMAP-AND-OPEN-ISSUES.md`.
 

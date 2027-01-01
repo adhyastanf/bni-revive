@@ -24,7 +24,7 @@ Basis: **hari sejak transaksi QRIS `SUCCESS` terakhir** = `MAX(transaction_at)` 
 - Punya transaksi `SUCCESS`: `hari = DATE(today Asia/Jakarta) - DATE(MAX(transaction_at))`.
 - Tidak punya transaksi `SUCCESS` sama sekali: status `NEVER_ACTIVE` (tanpa rumus hari).
 - Transaksi di masa depan (data dummy aneh) di-clamp ke 0 hari.
-- Zona waktu `Asia/Jakarta` konsisten: `ZoneId.of("Asia/Jakarta")` di `StatusCalculator` / service, `spring.jackson.time-zone`, `hibernate.jdbc.time_zone`, JVM `-Duser.timezone=Asia/Jakarta`.
+- Zona waktu `Asia/Jakarta` konsisten: satu bean `Clock` (`TimeConfig` → `DbClock`) mengambil waktu dari database (`CAST(SYSTIMESTAMP AS TIMESTAMP)`), lalu semua service memakai `LocalDateTime.now(clock)` dalam zona Asia/Jakarta. Prasyarat: timezone OS/container server Oracle = `Asia/Jakarta` (mengatur `SYSTIMESTAMP` & `SYSDATE`; `ALTER SYSTEM/SESSION SET TIME_ZONE` tidak mengubah keduanya). `spring.jackson.time-zone`, `hibernate.jdbc.time_zone`, serta JVM/container `TZ=Asia/Jakarta` + `-Duser.timezone=Asia/Jakarta` (Dockerfile & k8s) tetap dipertahankan.
 
 Boundary test wajib: 29 / 30 / 59 / 60 / 89 / 90 hari, dan null transaksi.
 
@@ -139,7 +139,7 @@ EMPLOYEE
 --------
 EMPLOYEE_ID     PK
 BRANCH_ID       FK (nullable untuk ADMIN)
-EMPLOYEE_CODE   UNIQUE
+EMPLOYEE_CODE   UNIQUE, CHECK ^(ADM|OFF|SUP|EMP)-[0-9]{3}$
 EMPLOYEE_NAME
 USERNAME        UNIQUE
 PASSWORD_HASH   (BCrypt)
@@ -267,9 +267,10 @@ Config detail: `05-ARCHITECTURE-AND-CONFIG.md`.
 ## BR-11 — Registrasi Merchant Baru
 
 - Merchant mendaftar sendiri lewat endpoint **publik** `POST /api/merchants/register` (tanpa login).
-- Payload: `merchantName`, `merchantCode` (atau auto-generate), `branchId`, `categoryId`, `address`, `phone`, `username`, `password`.
+- Payload: `merchantName`, `branchId`, `categoryId`, `address`, `phone`, `username`, `password`.
+- `merchantCode` selalu di-generate sistem dari sequence `SEQ_MERCHANT_CODE` dengan format `MRC-000001` (tidak dapat diisi manual).
 - Validasi:
-  - `merchantCode` unik; `username` unik (di `MERCHANT`)
+  - `merchantCode` unik (dijamin sequence + constraint `UQ_MERCHANT_CODE`); `username` unik (di `MERCHANT`)
   - `branchId` & `categoryId` valid
   - `password` minimal 8 karakter (disimpan BCrypt hash)
   - `merchantName` wajib; `address` / `phone` opsional
@@ -279,7 +280,7 @@ Config detail: `05-ARCHITECTURE-AND-CONFIG.md`.
   - `last_success_transaction_at = NULL`
   - `assigned_employee_id = NULL`
   - `created_at` / `updated_at = now`
-  - `registered_at = today` (Asia/Jakarta)
+  - `registered_at = now` (Asia/Jakarta)
   - `is_active = true`
 - Response: data merchant (tanpa `password_hash`) + `merchantId`.
 - Setelah registrasi, merchant bisa login → portal → "keluarkan barcode" simulasi → simulasi transaksi (BR-10).

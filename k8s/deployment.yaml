@@ -41,6 +41,12 @@ spec:
           ports:
             - containerPort: 8080
 
+          env:
+            - name: TZ
+              value: Asia/Jakarta
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Duser.timezone=Asia/Jakarta"
+
           envFrom:
             - configMapRef:
                 name: bni-revive-config

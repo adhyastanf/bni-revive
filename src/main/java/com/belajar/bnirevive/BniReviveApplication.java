@@ -7,8 +7,8 @@ import org.springframework.data.auditing.DateTimeProvider;
 import org.springframework.data.jpa.repository.config.EnableJpaAuditing;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.temporal.TemporalAccessor;
 import java.util.Optional;
 
@@ -18,9 +18,9 @@ import java.util.Optional;
 public class BniReviveApplication {
 
     @Bean
-    public DateTimeProvider asiaJakartaDateTimeProvider() {
+    public DateTimeProvider asiaJakartaDateTimeProvider(Clock clock) {
         return () -> Optional.<TemporalAccessor>of(
-                LocalDateTime.now(ZoneId.of("Asia/Jakarta")));
+                LocalDateTime.now(clock));
     }
 
     public static void main(String[] args) {

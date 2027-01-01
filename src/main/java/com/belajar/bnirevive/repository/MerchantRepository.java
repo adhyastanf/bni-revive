@@ -24,7 +24,8 @@ public interface MerchantRepository extends JpaRepository<Merchant, Long> {
 
     boolean existsByUsername(String username);
 
-    boolean existsByMerchantCode(String merchantCode);
+    @Query(value = "SELECT SEQ_MERCHANT_CODE.NEXTVAL FROM DUAL", nativeQuery = true)
+    Long nextMerchantCodeSequence();
 
     @Query(
             value = """

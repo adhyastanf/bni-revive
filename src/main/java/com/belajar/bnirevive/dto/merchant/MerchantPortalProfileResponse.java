@@ -3,7 +3,7 @@ package com.belajar.bnirevive.dto.merchant;
 import com.belajar.bnirevive.entity.Merchant;
 import com.belajar.bnirevive.entity.MerchantStatus;
 
-import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 public record MerchantPortalProfileResponse(
         Long merchantId,
@@ -14,7 +14,7 @@ public record MerchantPortalProfileResponse(
         String address,
         String phone,
         MerchantStatus merchantStatus,
-        LocalDate registeredAt
+        LocalDateTime registeredAt
 ) {
     public static MerchantPortalProfileResponse from(Merchant merchant) {
         return new MerchantPortalProfileResponse(merchant.getMerchantId(), merchant.getMerchantCode(),

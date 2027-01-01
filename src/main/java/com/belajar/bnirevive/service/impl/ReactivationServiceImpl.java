@@ -19,8 +19,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.List;
 
 
@@ -29,6 +29,7 @@ import java.util.List;
 @Log4j2
 public class ReactivationServiceImpl implements ReactivationService {
 
+    private final Clock clock;
     private final ReactivationRepository reactivationRepository;
     private final MerchantRepository merchantRepository;
     private final EmployeeRepository employeeRepository;
@@ -106,7 +107,7 @@ public class ReactivationServiceImpl implements ReactivationService {
             }
         }
 
-        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Jakarta"));
+        LocalDateTime now = LocalDateTime.now(clock);
 
         if (statusChanged) {
             reactivation.setStatus(newStatus);
